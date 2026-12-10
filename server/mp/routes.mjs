@@ -137,7 +137,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
     // ?v=<content hash>: a new deploy never mixes old CSS with new JS in someone's cache
     const v = (name) => (asset(name) ? `?v=${asset(name).v}` : '');
     const data = JSON.stringify({ ...cfg, sfx: `${cfg.assets}/sfx.mp3${v('sfx.mp3')}` }).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="${cfg.preview ? 'noindex, nofollow' : 'index, follow'}"><meta name="description" content="Canjea tu Redemption Card del Chacalde Mystery Pack: escanea o escribe tu código y reclama tu premio."><meta name="referrer" content="same-origin"><meta name="theme-color" content="#0a0a0a"><title>Canje · Mystery Pack Chacalde</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="${cfg.assets}/canje.css${v('canje.css')}"></head>
+    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="${cfg.preview ? 'noindex, nofollow' : 'index, follow'}"><meta name="description" content="${cfg.lobby ? 'Chacalde: canjea tu tarjeta del Mystery Pack o saca tu Certificado de No Incapacidad de los Disque Consultorios.' : 'Canjea tu Redemption Card del Chacalde Mystery Pack: escanea o escribe tu código y reclama tu premio.'}"><meta name="referrer" content="same-origin"><meta name="theme-color" content="#0a0a0a"><title>${cfg.lobby ? 'Chacalde · Mystery Pack y Disque Consultorios' : 'Canje · Mystery Pack Chacalde'}</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="${cfg.assets}/canje.css${v('canje.css')}"></head>
 <body><div id="app" data-cfg="${data}"></div><script src="${cfg.assets}/canje.js${v('canje.js')}"></script></body></html>`;
   }
 
@@ -313,13 +313,13 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
   return {
     mp,
     /** Public /canje and /api/canje/*: only while the campaign is on (or closed, to say so). Otherwise false = not found. */
-    async publicHandle(req, res, path) {
+    async publicHandle(req, res, path, { lobby = false } = {}) {
       const st = mp.data.settings.campaign.state;
       if (st === 'off') return false;
       const open = mp.campaignOpen();
       const h = publicHeaders;
       if (path === '/canje' || path === '/canje/') {
-        return send(res, 200, canjeHtml({ api: '/api/canje', assets: '/canje/s', preview: false, closed: !open }), { ...h, 'Content-Security-Policy': CANJE_CSP, 'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()', 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+        return send(res, 200, canjeHtml({ api: '/api/canje', assets: '/canje/s', preview: false, closed: !open, ...(lobby ? { lobby: true } : {}) }), { ...h, 'Content-Security-Policy': CANJE_CSP, 'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()', 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       }
       if (path.startsWith('/canje/s/')) return canjeAsset(req, res, path.slice('/canje/s/'.length), h);
       if (path.startsWith('/api/canje/')) {
