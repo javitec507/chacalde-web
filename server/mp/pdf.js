@@ -244,6 +244,122 @@
     return new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('No se pudo crear la imagen.'))), 'image/png'));
   }
 
+  /** One side of one card on an existing page. (ox, oy): top-left of its bleed box, mm from the page's top-left. */
+  async function drawCardAt(ctx, base, setup, side, card, page, ph, ox, oy) {
+    const { rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath, setCharacterSpacing } = window.PDFLib;
+    const X = (mm) => mm * MM;
+    const Y = (mmFromTop) => (ph - mmFromTop) * MM;
+    const bw = setup.trimW + 2 * setup.bleed;
+    const bh = setup.trimH + 2 * setup.bleed;
+    page.pushOperators(pushGraphicsState(), rectangle(X(ox), Y(oy + bh), X(bw), X(bh)), clip(), endPath());
+    if (side.file) {
+      const img = await image(ctx, base, side.file);
+      const s = Math.max((bw * MM) / img.width, (bh * MM) / img.height);
+      const w = img.width * s;
+      const h = img.height * s;
+      page.drawImage(img, { x: X(ox) + (X(bw) - w) / 2, y: Y(oy + bh) + (X(bh) - h) / 2, width: w, height: h });
+    } else page.drawRectangle({ x: X(ox), y: Y(oy + bh), width: X(bw), height: X(bh), color: rgb(1, 1, 1) });
+    const tx = ox + setup.bleed;
+    const ty = oy + setup.bleed;
+    for (const f of side.fields) {
+      const [r, g, b] = hexRgb(f.color);
+      const text = fieldText(f, card);
+      if (!text) continue;
+      if (f.key === 'qr') {
+        const m = qrMatrix(text);
+        const size = Math.min(f.w, f.h);
+        const quiet = 2;
+        const mod = size / (m.length + 2 * quiet);
+        const x0 = tx + f.x + (f.w - size) / 2;
+        const y0 = ty + f.y + (f.h - size) / 2;
+        page.drawRectangle({ x: X(x0), y: Y(y0 + size), width: X(size), height: X(size), color: isLight(f.color) ? rgb(0, 0, 0) : rgb(1, 1, 1) });
+        for (let rr = 0; rr < m.length; rr += 1)
+          for (let cc = 0; cc < m.length; cc += 1) if (m[rr][cc]) page.drawRectangle({ x: X(x0 + (cc + quiet) * mod), y: Y(y0 + (rr + quiet) * mod + mod), width: X(mod) + 0.05, height: X(mod) + 0.05, color: rgb(r, g, b) });
+        continue;
+      }
+      const font = ctx.fonts[f.font] || ctx.fonts.atkinson;
+      const { size } = fitSize(f, text, (t, sz) => font.widthOfTextAtSize(t, sz));
+      const tw = font.widthOfTextAtSize(text, size) + Math.max(0, text.length - 1) * f.tracking * size;
+      let x = X(tx + f.x);
+      if (f.align === 'center') x += (X(f.w) - tw) / 2;
+      else if (f.align === 'right') x += X(f.w) - tw;
+      const baseline = ty + f.y + f.h / 2 + CAP * size * PT_MM;
+      if (f.tracking) page.pushOperators(setCharacterSpacing(f.tracking * size));
+      page.drawText(text, { x, y: Y(baseline), size, font, color: rgb(r, g, b) });
+      if (f.tracking) page.pushOperators(setCharacterSpacing(0));
+    }
+    page.pushOperators(popGraphicsState());
+  }
+
+  /**
+   * A4 landscape sheets, 4 × 2 cards touching at the bleed, crop marks in the margins at every cut line,
+   * front page then back page (tiro y retiro). The back mirrors the columns so each back lands behind
+   * its front when the sheet is printed both sides. jobs: [{ card ctx, design }], 8 per sheet.
+   */
+  async function buildSheets({ base, setup, jobs, title, label, onProgress = () => {} }) {
+    const { rgb } = window.PDFLib;
+    const ctx = await newDoc(base);
+    ctx.doc.setTitle(title);
+    ctx.doc.setCreator('chacalde.com · Mystery Pack');
+    ctx.doc.setProducer('chacalde.com');
+    const helv = ctx.fonts.montserrat || ctx.fonts.atkinson;
+    const PW = 297;
+    const PH = 210;
+    const COLS = 4;
+    const ROWS = 2;
+    const cw = setup.trimW + 2 * setup.bleed;
+    const ch = setup.trimH + 2 * setup.bleed;
+    if (COLS * cw > PW || ROWS * ch > PH) throw new Error('Las cartas no caben 4 × 2 en un A4.');
+    const gx = (PW - COLS * cw) / 2;
+    const gy = (PH - ROWS * ch) / 2;
+    const X = (mm) => mm * MM;
+    const Y = (mm) => (PH - mm) * MM;
+    const per = COLS * ROWS;
+    const sheets = Math.ceil(jobs.length / per);
+    const marks = (page) => {
+      const k = rgb(0, 0, 0);
+      const t = 0.3;
+      const gap = 0.6;
+      for (let c = 0; c < COLS; c += 1)
+        for (const x of [gx + c * cw + setup.bleed, gx + c * cw + setup.bleed + setup.trimW]) {
+          page.drawLine({ start: { x: X(x), y: Y(0) }, end: { x: X(x), y: Y(gy - gap) }, thickness: t, color: k });
+          page.drawLine({ start: { x: X(x), y: Y(gy + ROWS * ch + gap) }, end: { x: X(x), y: Y(PH) }, thickness: t, color: k });
+        }
+      for (let r = 0; r < ROWS; r += 1)
+        for (const y of [gy + r * ch + setup.bleed, gy + r * ch + setup.bleed + setup.trimH]) {
+          page.drawLine({ start: { x: X(0), y: Y(y) }, end: { x: X(gx - gap), y: Y(y) }, thickness: t, color: k });
+          page.drawLine({ start: { x: X(gx + COLS * cw + gap), y: Y(y) }, end: { x: X(PW), y: Y(y) }, thickness: t, color: k });
+        }
+    };
+    const tag = (page, sheet, side, slot) => page.drawText(`${typeof label === 'function' ? label(slot) : label} · pliego ${sheet}/${sheets} · ${side}`, { x: X(gx), y: Y(PH - 2.2), size: 5, font: helv, color: rgb(0, 0, 0) });
+    let done = 0;
+    for (let sh = 0; sh < sheets; sh += 1) {
+      const slot = jobs.slice(sh * per, sh * per + per);
+      const front = ctx.doc.addPage([X(PW), X(PH)]);
+      for (let i = 0; i < slot.length; i += 1) {
+        const r = Math.floor(i / COLS);
+        const c = i % COLS;
+        await drawCardAt(ctx, base, setup, slot[i].design.sides.front, slot[i].card, front, PH, gx + c * cw, gy + r * ch);
+        done += 0.5;
+        onProgress(done / jobs.length);
+      }
+      marks(front);
+      tag(front, sh + 1, 'TIRO', slot);
+      const back = ctx.doc.addPage([X(PW), X(PH)]);
+      for (let i = 0; i < slot.length; i += 1) {
+        const r = Math.floor(i / COLS);
+        const c = COLS - 1 - (i % COLS);
+        const side = slot[i].design.sides.back;
+        if (side && (side.file || side.fields.length)) await drawCardAt(ctx, base, setup, side, slot[i].card, back, PH, gx + c * cw, gy + r * ch);
+        done += 0.5;
+        onProgress(done / jobs.length);
+      }
+      marks(back);
+      tag(back, sh + 1, 'RETIRO', slot);
+    }
+    return ctx.doc.save();
+  }
+
   /**
    * Print file: for each card, front page then back page (tiro y retiro). jobs: [{ card ctx, design }]
    */
@@ -378,5 +494,5 @@
     return ctx.doc.save();
   }
 
-  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, renderSide, pad };
+  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, buildSheets, renderSide, pad };
 })();

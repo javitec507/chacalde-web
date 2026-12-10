@@ -189,11 +189,11 @@
   }
 
   // ---------- claims ----------
-  const CLAIM_STATUS = { pending: ['Por aprobar', 'warn'], approved: ['Aprobado', 'ok'], prepared: ['Preparado', 'ok'], delivered: ['Entregado', 'ok'], rejected: ['Rechazado', 'bad'] };
+  const CLAIM_STATUS = { pending: ['Por aprobar', 'warn'], approved: ['Aprobado', 'ok'], prepared: ['Listo para retirar', 'ok'], delivered: ['Entregado', 'ok'], rejected: ['Rechazado', 'bad'] };
   function viewClaims() {
     const f = ui.claimFilter || 'open';
     const list = S.claims.filter((c) => (f === 'open' ? ['pending', 'approved', 'prepared'].includes(c.status) : f === 'all' ? true : c.status === f));
-    const tabs = [['open', 'Abiertos'], ['pending', 'Por aprobar'], ['approved', 'Aprobados'], ['prepared', 'Preparados'], ['delivered', 'Entregados'], ['rejected', 'Rechazados'], ['all', 'Todos']]
+    const tabs = [['open', 'Abiertos'], ['pending', 'Por aprobar'], ['approved', 'Aprobados'], ['prepared', 'Listos para retirar'], ['delivered', 'Entregados'], ['rejected', 'Rechazados'], ['all', 'Todos']]
       .map(([k, l]) => `<button class="btn sm${f === k ? ' on' : ''}" data-act="cfilter" data-k="${k}">${l}</button>`)
       .join('');
     const fmt = (iso) => new Date(iso).toLocaleString('es-PA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -202,11 +202,12 @@
         const card = S.cards.find((x) => x.id === c.cardId) || {};
         const v = S.variants[card.variantId] || {};
         const [label, lv] = CLAIM_STATUS[c.status] || [c.status, ''];
-        const wa = c.phone ? `https://wa.me/${c.phone.replace(/\D/g, '')}` : '';
+        const wn = c.phone ? c.phone.replace(/\D/g, '') : '';
+        const wa = wn ? `https://wa.me/${wn.length === 8 ? `507${wn}` : wn}?text=${encodeURIComponent(`Hola ${c.name.split(/\s+/)[0]}, te escribimos de Chacalde por tu canje ${c.no}.`)}` : '';
         const photo = (f2, t) => (f2 ? `<a href="${B}/claim-photo/${f2}" target="_blank" rel="noopener"><img src="${B}/claim-photo/${f2}" alt="${t}" style="width:110px;height:146px;object-fit:cover;border:1px solid var(--line-2);border-radius:3px;display:block"></a>` : `<div class="note" style="width:110px">Sin foto (${t})</div>`);
         const acts = {
           pending: `<button class="btn sm primary" data-act="claim" data-a="approve" data-id="${c.id}">Aprobar</button><button class="btn sm danger" data-act="claim" data-a="reject" data-id="${c.id}">Rechazar</button>`,
-          approved: `<button class="btn sm primary" data-act="claim" data-a="prepare" data-id="${c.id}">Marcar preparado</button><button class="btn sm" data-act="slip" data-id="${c.id}">Comprobante PDF</button><button class="btn sm danger" data-act="claim" data-a="reject" data-id="${c.id}">Rechazar</button>`,
+          approved: `<button class="btn sm primary" data-act="claim" data-a="prepare" data-id="${c.id}">Listo para retirar</button><button class="btn sm" data-act="slip" data-id="${c.id}">Comprobante PDF</button><button class="btn sm danger" data-act="claim" data-a="reject" data-id="${c.id}">Rechazar</button>`,
           prepared: `<button class="btn sm primary" data-act="claim" data-a="deliver" data-id="${c.id}">Marcar entregado</button><button class="btn sm" data-act="slip" data-id="${c.id}">Comprobante PDF</button>`,
           delivered: `<button class="btn sm" data-act="slip" data-id="${c.id}">Comprobante PDF</button>`,
           rejected: ''
@@ -214,9 +215,9 @@
         return `<section class="card" id="claim-${c.id}"${ui.focusClaim === c.id ? ' style="border-color:#ffe14d"' : ''}><div class="row" style="justify-content:space-between;align-items:flex-start"><div><p class="lbl" style="margin:0">Canje ${esc(c.no)} · ${esc(fmt(c.at))}</p>
 <h2 class="display" style="font-size:24px;margin-top:6px"><span class="sw" style="display:inline-block;width:14px;height:18px;vertical-align:middle;background:${esc(v.color || '#888')}"></span> ${esc(card.name || '—')}</h2>
 <p class="note" style="margin:4px 0 0">${esc(v.name || '')} ${esc(v.abbr || '')} · N° ${card.n ? `${P.pad(card.n, v.total)}/${v.total}` : '—'} · Ubicación: ${esc(card.location || 'sin definir')} · Protector: ${esc(v.protector || '—')}</p></div><span class="pill ${lv}">${label}</span></div>
-<div class="row" style="margin-top:14px;align-items:flex-start;gap:24px"><div style="min-width:240px;flex:1"><p style="margin:0"><b>${esc(c.name)}</b></p><p class="note" style="margin:4px 0 0">${wa ? `<a href="${wa}" target="_blank" rel="noopener">WhatsApp ${esc(c.phone)}</a>` : ''}${c.email ? ` · ${esc(c.email)}` : ''}</p><p class="note" style="margin:4px 0 0">Entrega: ${esc(c.delivery)}${c.address ? ` · ${esc(c.address)}` : ''}</p>${c.notes ? `<p class="note" style="margin:4px 0 0">${esc(c.notes)}</p>` : ''}
+<div class="row" style="margin-top:14px;align-items:flex-start;gap:24px"><div style="min-width:240px;flex:1"><p style="margin:0"><b>${esc(c.name)}</b></p><p class="note" style="margin:4px 0 0">${wa ? `<a href="${wa}" target="_blank" rel="noopener">WhatsApp ${esc(c.phone)}</a>` : ''}${c.email ? ` · ${esc(c.email)}${c.emailVerified ? ' <span class="pill ok">verificado</span>' : ''}` : ''}</p><p class="note" style="margin:4px 0 0">Entrega: ${esc(c.delivery)}${c.address ? ` · ${esc(c.address)}` : ''}</p>${c.notes ? `<p class="note" style="margin:4px 0 0">${esc(c.notes)}</p>` : ''}
 <ul class="issues" style="margin-top:10px">${c.history.map((h) => `<li>${esc(fmt(h.at))} · ${esc(h.what)} · ${esc(h.by)}</li>`).join('')}</ul></div>
-<div class="row">${photo(c.photos.front, 'frente')}${photo(c.photos.back, 'reverso')}</div></div>
+<div class="row">${photo(c.photos.front, 'frente')}${c.photos.back ? photo(c.photos.back, 'reverso') : ''}</div></div>
 <div class="row" style="margin-top:14px">${acts}</div></section>`;
       })
       .join('');
@@ -252,10 +253,28 @@ ${viewTest()}
 <div class="row"><div class="f w1"><label>Código</label><input id="e-code" value="${esc(e.code)}" maxlength="8"></div><div class="f w3"><label>Nombre de la edición</label><input id="e-name" value="${esc(e.name)}" maxlength="60"></div><div class="f w2"><label>Vence</label><input id="e-exp" type="date" value="${esc(e.expires)}"></div></div>
 <div class="row" style="margin-top:12px"><div class="f w1"><label>Ancho (mm)</label><input id="c-w" type="number" step="0.1" value="${c.trimW}"></div><div class="f w1"><label>Alto (mm)</label><input id="c-h" type="number" step="0.1" value="${c.trimH}"></div><div class="f w1"><label>Sangrado</label><input id="c-b" type="number" step="0.5" value="${c.bleed}"></div><div class="f w1"><label>Zona segura</label><input id="c-s" type="number" step="0.5" value="${c.safe}"></div>
 <div class="f w2"><label>Diseño por defecto</label><select id="c-dd"><option value="">—</option>${designs().map((d) => `<option value="${d.id}"${d.id === s.defaultDesign ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
-<div class="f grow"><label>Formas de entrega (una por línea)</label><textarea id="c-del" style="min-height:70px">${esc((s.delivery || []).join('\n'))}</textarea></div>
-<label class="check"><input id="c-m" type="checkbox"${c.marks ? ' checked' : ''}> Marcas de corte</label><label class="check"><input id="c-pc" type="checkbox"${s.photoCheck ? ' checked' : ''}> Pedir foto de la tarjeta al canjear</label>
-<button class="btn primary" data-act="save-settings">Guardar</button></div></section>
+<label class="check"><input id="c-m" type="checkbox"${c.marks ? ' checked' : ''}> Marcas de corte</label><label class="check"><input id="c-pc" type="checkbox"${s.photoCheck ? ' checked' : ''}> Pedir foto del frente de la tarjeta al canjear</label></div>
+<h2 class="display" style="margin-top:22px">Retiro del premio</h2><p class="note" style="max-width:72ch">Solo retiro en persona. Esto lo ve la persona al confirmar su canje, en "Mis canjes" y en los correos. Si todavía no está listo, pon desde qué fecha se puede retirar (tiempo de preparación).</p>
+<div class="row"><div class="f w3"><label>Lugar de retiro</label><input id="p-place" value="${esc(s.pickup.place)}" maxlength="160" placeholder="Ej.: Oficina, dirección o punto de referencia"></div><div class="f w3"><label>Horario</label><input id="p-hours" value="${esc(s.pickup.hours)}" maxlength="120" placeholder="Ej.: lunes a viernes, 9:00 a.m. – 4:00 p.m."></div><div class="f w2"><label>Se puede retirar desde</label><input id="p-from" type="date" value="${esc(s.pickup.from)}"></div></div>
+<div class="row" style="margin-top:12px"><div class="f grow"><label>Nota (opcional)</label><input id="p-note" value="${esc(s.pickup.note)}" maxlength="240" placeholder="Ej.: trae tu Redemption Card y tu número de canje"></div><button class="btn primary" data-act="save-settings">Guardar</button></div></section>
+${viewNotify()}
 <section class="card"><h2 class="display">Bitácora</h2><div class="tablewrap" style="max-height:340px"><table><tbody>${S.audit.map((a) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(a.at).toLocaleString('es-PA'))}</td><td>${esc(a.by)}</td><td>${esc(a.what)}</td></tr>`).join('') || '<tr><td>Sin movimientos todavía.</td></tr>'}</tbody></table></div></section>`;
+  }
+
+  // Telegram (claims reach the owner's phone) and Mailjet (sign-in codes and updates to the person).
+  function viewNotify() {
+    if (!CFG.owner || !S.notify) return '';
+    const t = S.notify.telegram || {};
+    const m = S.notify.mail || {};
+    const tg = !t.configured
+      ? `<ol class="note" style="max-width:72ch;line-height:1.6;margin:8px 0 12px;padding-left:18px"><li>En Telegram abre <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>, escribe <b>/newbot</b> y ponle nombre (ej. "Chacalde Canjes").</li><li>BotFather te da un token (números:letras). Pégalo aquí:</li></ol><div class="row"><div class="f w4"><label>Token del bot</label><input id="tg-token" type="password" autocomplete="off" placeholder="123456789:AA…"></div><button class="btn primary" data-act="tg-token">Guardar token</button></div>`
+      : !t.linked
+        ? `<p class="note">Bot: <b>@${esc(t.bot)}</b>. Falta conectarlo contigo:</p><div class="row" style="align-items:center"><a class="btn primary" href="${esc(t.link)}" target="_blank" rel="noopener">1 · Abrir el bot en Telegram y tocar Iniciar</a><button class="btn" data-act="tg-link">2 · Ya le di Iniciar</button><button class="btn danger sm" data-act="tg-clear">Quitar bot</button></div>`
+        : `<p class="note">Conectado: <b>@${esc(t.bot)}</b> le avisa a <b>${esc(t.who || '')}</b> cada vez que alguien reclama (con la foto, los datos y un botón para escribirle por WhatsApp).</p><div class="row"><button class="btn" data-act="tg-test">Enviar mensaje de prueba</button><a class="btn" href="${esc(t.link)}" target="_blank" rel="noopener">Abrir el chat</a><button class="btn danger sm" data-act="tg-clear">Desconectar</button></div>`;
+    const mail = m.configured
+      ? `<p class="note">Conectado. Los correos salen de <b>${esc(m.fromName || '')} &lt;${esc(m.from)}&gt;</b> (API Key ${esc(m.key)}). La persona verifica su correo con un código de 6 dígitos y recibe un aviso en cada cambio de su canje.</p><div class="row"><div class="f w3"><label>Enviar prueba a</label><input id="mj-test" type="email" placeholder="tu@correo.com"></div><button class="btn" data-act="mj-test">Enviar prueba</button><button class="btn danger sm" data-act="mj-clear">Desconectar</button></div>`
+      : `<p class="note" style="max-width:72ch">Sin conectar: mientras tanto la página pide el correo pero no lo verifica. Con Mailjet, la persona confirma su correo con un código, tiene su cuenta para ver el estado del canje y le llegan los avisos.</p><div class="row"><div class="f w3"><label>API Key</label><input id="mj-key" type="password" autocomplete="off"></div><div class="f w3"><label>Secret Key</label><input id="mj-secret" type="password" autocomplete="off"></div></div><div class="row" style="margin-top:12px"><div class="f w3"><label>Remitente (validado en Mailjet)</label><input id="mj-from" type="email" placeholder="canjes@chacalde.com"></div><div class="f w2"><label>Nombre</label><input id="mj-name" value="Chacalde"></div><div class="f w3"><label>Enviar prueba a</label><input id="mj-to" type="email" placeholder="tu@correo.com"></div><button class="btn primary" data-act="mj-save">Guardar y probar</button></div>`;
+    return `<section class="card"><h2 class="display">Avisos</h2><p class="lbl" style="margin-top:6px">Telegram · cuando alguien reclama</p>${tg}<p class="lbl" style="margin-top:22px">Correo · Mailjet</p>${mail}</section>`;
   }
 
   // The test code: works again and again, shows a demo prize, saves nothing.
@@ -313,9 +332,50 @@ ${CFG.owner ? `<div class="row" style="margin-top:14px;align-items:center;gap:16
       cardsHtml = `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">${esc(sel.name)} <span class="pill">${esc(sel.abbr)}</span></h2><p class="note">${cs.length} cartas · ${esc(EFFECTS[sel.effect] || '')} · ${esc(sel.finish || 'sin acabado definido')} · ${esc(sel.protector || 'sin protector definido')}</p></div>
 <div class="row"><button class="btn" data-act="edit-v">Editar variante</button><button class="btn" data-act="show-codes">${codes ? 'Ocultar códigos' : 'Mostrar códigos'}</button><button class="btn" data-act="paste">Pegar nombres</button><button class="btn primary" data-act="save-cards"${dirty ? '' : ' disabled'}>Guardar cambios${dirty ? ` (${dirty})` : ''}</button></div></div>
 ${ui.paste ? `<div class="f" style="margin:6px 0 14px"><label>Un nombre por línea, en orden desde el N° 1</label><textarea id="paste-box" placeholder="Nombre del premio 1&#10;Nombre del premio 2"></textarea><div class="row" style="margin-top:8px"><button class="btn primary" data-act="paste-apply">Poner nombres</button><button class="btn" data-act="paste">Cerrar</button></div></div>` : ''}
-<div class="tablewrap"><table><thead><tr><th>N°</th><th>Nombre del premio</th><th>Ubicación</th><th>Diseño</th><th>Código</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+<div class="tablewrap"><table><thead><tr><th>N°</th><th>Nombre del premio</th><th>Ubicación</th><th>Diseño</th><th>Código</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>${viewPrizes(sel)}`;
     }
     return `<div class="grid2"><div><section class="card"><div class="row" style="justify-content:space-between"><h2 class="display">Variantes</h2><button class="btn primary sm" data-act="new-v">+ Nueva</button></div><p class="note">Tú defines cuántas y de qué tipo.</p><div class="vlist">${items || '<p class="note">Todavía no hay variantes.</p>'}</div></section></div><div>${form}${cardsHtml}</div></div>`;
+  }
+
+  // The real prize card each code wins: shown on the claim page when the prize is revealed.
+  function viewPrizes(v) {
+    if (!v.names || !v.names.length) return '';
+    const own = v.prizes || {};
+    const other = (nm) => {
+      for (const o of variants()) if (o.id !== v.id && o.prizes && o.prizes[nm]) return o;
+      return null;
+    };
+    const tiles = v.names
+      .map((nm) => {
+        const f = own[nm];
+        const o = !f && other(nm);
+        const img = f || (o && o.prizes[nm]);
+        return `<div class="prize"><label class="ptile${f ? ' on' : ''}">${img ? `<img src="${B}/file/${img}" alt=""${f ? '' : ' style="opacity:.45"'}>` : '<span>+ Subir imagen</span>'}${ui.prizeBusy === nm ? '<em>Subiendo…</em>' : ''}<input type="file" accept="image/png,image/jpeg,image/webp" data-prize="${esc(nm)}" hidden></label><b>${esc(nm)}</b><small>${f ? 'De esta variante' : o ? `Usa la de ${esc(o.name)}` : 'Sin imagen'}</small>${f ? `<button class="btn sm danger" data-act="prize-del" data-k="${esc(nm)}">Quitar</button>` : ''}</div>`;
+      })
+      .join('');
+    return `<section class="card"><h2 class="display">Imágenes del premio</h2><p class="note" style="max-width:72ch">La carta real que se entrega. Es lo que ve la persona al revelar su premio (con el brillo de la variante y el festejo). Si una carta no tiene imagen en esta variante, se usa la de otra variante.</p><div class="prizes">${tiles}</div></section>`;
+  }
+
+  async function uploadPrize(v, name, file) {
+    ui.prizeBusy = name;
+    render();
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const blob = k < 1 || file.type === 'image/webp' ? await c.convertToBlob({ type, quality: 0.9 }) : file;
+      const r = await fetch(`${B}/api/file`, { method: 'POST', headers: { 'Content-Type': blob.type || type }, body: blob, credentials: 'same-origin' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'No se pudo subir');
+      await api('prize', { variantId: v.id, name, file: j.file });
+      toast(`Imagen de ${name} cargada.`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+    ui.prizeBusy = '';
+    render();
   }
 
   // ---------- designs (editor) ----------
@@ -589,13 +649,13 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         const cs = cardsOf(v.id);
         const ds = [...new Set(cs.map((c) => (designFor(c) || {}).name).filter(Boolean))];
         return `<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div class="row" style="align-items:center"><span class="sw" style="background:${esc(v.color)}"></span><div><h2 class="display" style="font-size:24px">${esc(v.name)} <span class="pill">${esc(v.abbr)}</span></h2><p class="note" style="margin:2px 0 0">${cs.length} cartas · diseño: ${esc(ds.join(', ') || '—')} · ${esc(v.finish || 'acabado sin definir')}</p></div></div>
-<div class="row"><span class="pill ${lv}">${lv === 'ok' ? 'Listo' : lv === 'warn' ? 'Con advertencias' : 'Con errores'}</span><button class="btn sm" data-act="check" data-id="${v.id}">Revisar</button><button class="btn sm" data-act="csv" data-id="${v.id}">Listado CSV</button><button class="btn sm" data-act="images" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>Imágenes PNG (ZIP)</button><button class="btn sm primary" data-act="print" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>PDF tiro y retiro</button></div></div>
+<div class="row"><span class="pill ${lv}">${lv === 'ok' ? 'Listo' : lv === 'warn' ? 'Con advertencias' : 'Con errores'}</span><button class="btn sm" data-act="check" data-id="${v.id}">Revisar</button><button class="btn sm" data-act="csv" data-id="${v.id}">Listado CSV</button><button class="btn sm" data-act="images" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>Imágenes PNG (ZIP)</button><button class="btn sm" data-act="print" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>PDF carta por carta</button><button class="btn sm primary" data-act="a4" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>A4 tiro y retiro</button></div></div>
 <ul class="issues">${issues.map(([l, m]) => `<li class="${l}">${l === 'ok' ? '✓' : l === 'warn' ? '▲' : '✕'} ${esc(m)}</li>`).join('')}</ul></section>`;
       })
       .join('');
     const ex = S.exports.map((e) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(e.at).toLocaleString('es-PA'))}</td><td>${esc(e.by)}</td><td>${esc(e.variant)}</td><td>${e.count} cartas</td></tr>`).join('');
-    return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">Un PDF por variante: frente y reverso alternados (tiro y retiro), a tamaño final con sangrado${S.settings.card.marks ? ' y marcas de corte' : ''}. Textos y QR en vectores. Las imágenes PNG traen una carta por archivo, con su código, y una lista.csv.</p><label class="check" style="margin-top:6px"><input id="img-bleed" type="checkbox"${ui.imgBleed ? ' checked' : ''}> Imágenes con sangrado (${S.settings.card.bleed} mm por lado)</label></div>
-<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
+    return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">A4 tiro y retiro: pliegos A4 horizontales de 8 cartas (4 × 2) con sangrado y marcas de corte; la hoja 2 es el reverso, en espejo para imprimir a doble cara. "Carta por carta": una página por lado, a tamaño final. Textos y QR en vectores. Las imágenes PNG traen una carta por archivo, con su código, y una lista.csv.</p><label class="check" style="margin-top:6px"><input id="img-bleed" type="checkbox"${ui.imgBleed ? ' checked' : ''}> Imágenes con sangrado (${S.settings.card.bleed} mm por lado)</label></div>
+<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn primary" data-act="a4-all"${S.cards.length ? '' : ' disabled'}>A4 tiro y retiro de todas</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
 <section class="card"><h2 class="display">Exportaciones</h2><p class="note">Cada descarga con códigos (PDF, imágenes o lista) queda registrada.</p><div class="tablewrap"><table><tbody>${ex || '<tr><td>Ninguna todavía.</td></tr>'}</tbody></table></div></section>`;
   }
 
@@ -623,6 +683,35 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
       const s = await api('state');
       S = s;
     }
+    ui.busy = '';
+  }
+
+  /** A4 landscape sheets, 8 cards each (tiro y retiro), for one variant or all of them. */
+  async function printA4(list) {
+    const all = list.length > 1;
+    const byId = {};
+    for (const v of list) {
+      const { codes } = await api('codes', { variantId: v.id, purpose: 'print' });
+      codes.forEach((c) => (byId[c.id] = c.code));
+    }
+    const jobs = list.flatMap((v) => cardsOf(v.id).map((c) => ({ card: ctxFor(c, byId[c.id]), design: designFor(c), variant: v }))).filter((j) => j.design && /^[2-9A-Z]{4}-/.test(j.card.code));
+    if (!jobs.length) throw new Error('No hay cartas con diseño para imprimir.');
+    const e = S.settings.edition;
+    const name = all ? `${e.code}_A4_tiro-retiro_${jobs.length}-cartas.pdf` : `${e.code}_${list[0].abbr}_${slug(list[0].name)}_A4_tiro-retiro.pdf`;
+    const bytes = await P.buildSheets({
+      base: B,
+      setup: S.settings.card,
+      jobs,
+      title: `${e.name} · ${all ? 'todas las variantes' : list[0].name} · A4 tiro y retiro`,
+      label: (slot) => `${e.code} · ${[...new Set(slot.map((j) => j.variant.name.toUpperCase()))].join(' + ')}`,
+      onProgress: (p) => {
+        ui.busy = `Generando ${name}… ${Math.round(p * 100)}%`;
+        const n = $('.note[style*="color:#fff"]');
+        if (n) n.textContent = ui.busy;
+      }
+    });
+    download(bytes, name, 'application/pdf');
+    S = await api('state');
     ui.busy = '';
   }
 
@@ -762,6 +851,37 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         ui.confirm = null;
         return act(() => api('campaign', { state: s }), s === 'on' ? 'Campaña encendida.' : s === 'off' ? 'Campaña apagada.' : 'Campaña cerrada.');
       }
+      case 'prize-del':
+        return act(() => api('prize', { variantId: ui.variantId, name: t.dataset.k, file: null }), 'Imagen quitada.');
+      case 'tg-token':
+        return act(async () => {
+          S = await api('telegram-token', { token: $('#tg-token').value });
+        }, 'Token guardado. Ahora conecta tu Telegram.');
+      case 'tg-link':
+        return act(async () => {
+          S = await api('telegram-link', {});
+        }, 'Telegram conectado. Te llegó un mensaje de confirmación.');
+      case 'tg-test':
+        return act(() => api('telegram-test', {}), 'Mensaje de prueba enviado a tu Telegram.');
+      case 'tg-clear':
+        if (!window.confirm('¿Quitar el bot de Telegram? Dejan de llegar los avisos.')) return;
+        return act(async () => {
+          S = await api('telegram-clear', {});
+        }, 'Telegram desconectado.');
+      case 'mj-save':
+        return act(async () => {
+          S = await api('mailjet', { key: $('#mj-key').value, secret: $('#mj-secret').value, from: $('#mj-from').value, fromName: $('#mj-name').value, testTo: $('#mj-to').value.trim() || undefined });
+        }, 'Mailjet conectado.');
+      case 'mj-test': {
+        const to = $('#mj-test').value.trim();
+        if (!to) return toast('Escribe a qué correo enviar la prueba.', true);
+        return act(() => api('mailjet', { from: S.notify.mail.from, fromName: S.notify.mail.fromName, testTo: to }), `Correo de prueba enviado a ${to}.`);
+      }
+      case 'mj-clear':
+        if (!window.confirm('¿Desconectar Mailjet? La página deja de verificar correos y de enviar avisos.')) return;
+        return act(async () => {
+          S = await api('mailjet-clear', {});
+        }, 'Mailjet desconectado.');
       case 'test-copy':
         return navigator.clipboard.writeText(S.test.code).then(
           () => toast('Código de prueba copiado.'),
@@ -780,7 +900,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
               card: { trimW: $('#c-w').value, trimH: $('#c-h').value, bleed: $('#c-b').value, safe: $('#c-s').value, marks: $('#c-m').checked },
               defaultDesign: $('#c-dd').value || null,
               photoCheck: $('#c-pc').checked,
-              delivery: $('#c-del').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+              pickup: { place: $('#p-place').value, hours: $('#p-hours').value, from: $('#p-from').value, note: $('#p-note').value }
             }),
           'Ajustes guardados.'
         );
@@ -946,6 +1066,13 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         render();
         return act(() => printVariant(v), 'PDF de imprenta listo.');
       }
+      case 'a4':
+      case 'a4-all': {
+        const list = a === 'a4' ? [S.variants[id]] : variants();
+        ui.busy = 'Generando pliegos A4…';
+        render();
+        return act(() => printA4(list).finally(() => (ui.busy = '')), 'Pliegos A4 listos (tiro y retiro).');
+      }
       case 'images':
       case 'images-all': {
         const list = a === 'images' ? [S.variants[id]] : variants();
@@ -998,6 +1125,10 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
   root.addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'img-bleed') ui.imgBleed = el.checked;
+    if (el.dataset && el.dataset.prize && el.files && el.files[0]) {
+      uploadPrize(S.variants[ui.variantId], el.dataset.prize, el.files[0]);
+      return;
+    }
     if (el.dataset.edit) el.dispatchEvent(new Event('input', { bubbles: true }));
     if (el.id === 'sample') {
       ui.sample = el.value;

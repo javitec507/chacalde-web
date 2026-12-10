@@ -47,7 +47,9 @@ export class MysteryPack {
         campaign: { state: 'off', changedAt: null, changedBy: null },
         defaultDesign: null,
         photoCheck: true,
-        delivery: ['Retiro en persona', 'Envío a domicilio (Panamá)']
+        delivery: ['Retiro en persona'],
+        // Pickup only. What people see before and after claiming (and in the emails).
+        pickup: { place: '', hours: '', from: '', note: '' }
       },
       designs: {},
       variants: {},
@@ -62,6 +64,8 @@ export class MysteryPack {
       if (raw && raw.v === 1) this.data = { ...this.data, ...raw, settings: { ...this.data.settings, ...raw.settings } };
       this.data.claims ||= {};
       this.data.seq ||= 0;
+      this.data.settings.delivery = ['Retiro en persona'];
+      this.data.settings.pickup = { place: '', hours: '', from: '', note: '', ...(this.data.settings.pickup || {}) };
     } catch (e) {
       if (e.code !== 'ENOENT') console.error(`mp: no se pudo leer ${this.file}: ${e.message}`);
     }
@@ -161,9 +165,15 @@ export class MysteryPack {
       edition: s.edition.name,
       expires: s.edition.expires,
       art: front && (front.preview || front.file) ? { file: front.preview || front.file, fields: front.fields.filter((f) => f.key !== 'qr' && f.key !== 'code') } : null,
+      prize: this.testPrize(),
       card: s.card,
       test: true
     };
+  }
+
+  testPrize() {
+    for (const v of Object.values(this.data.variants)) for (const f of Object.values(v.prizes || {})) if (f) return f;
+    return null;
   }
 
   setTest({ public: pub, rotate }, by) {
@@ -226,9 +236,14 @@ export class MysteryPack {
     }
     if ('defaultDesign' in input) s.defaultDesign = input.defaultDesign && this.data.designs[input.defaultDesign] ? input.defaultDesign : null;
     if ('photoCheck' in input) s.photoCheck = Boolean(input.photoCheck);
-    if (Array.isArray(input.delivery)) {
-      const list = input.delivery.map((d) => str(d, 60)).filter(Boolean).slice(0, 6);
-      if (list.length) s.delivery = list;
+    if (input.pickup && typeof input.pickup === 'object') {
+      const p = input.pickup;
+      s.pickup = {
+        place: str(p.place, 160),
+        hours: str(p.hours, 120),
+        from: /^\d{4}-\d{2}-\d{2}$/.test(p.from || '') ? p.from : '',
+        note: str(p.note, 240)
+      };
     }
     this.log(by, 'Ajustes de la edición');
     this.save();
@@ -441,12 +456,48 @@ export class MysteryPack {
       edition: this.data.settings.edition.name,
       expires: this.data.settings.edition.expires,
       art: front && (front.preview || front.file) ? { file: front.preview || front.file, fields: front.fields.filter((f) => f.key !== 'qr' && f.key !== 'code') } : null,
+      prize: this.prizeFor(card),
       card: this.data.settings.card
     };
   }
 
   artAllowed(file) {
+    if (Object.values(this.data.variants).some((v) => Object.values(v.prizes || {}).includes(file))) return true;
     return Object.values(this.data.designs).some((d) => d.sides.front.preview === file || d.sides.front.file === file);
+  }
+
+  /** The picture of the actual prize card: this variant's, else the same card from another variant. */
+  prizeFor(card) {
+    const v = this.data.variants[card.variantId] || {};
+    const key = card.series || card.name;
+    if (v.prizes && v.prizes[key]) return v.prizes[key];
+    for (const o of Object.values(this.data.variants)) if (o.prizes && o.prizes[key]) return o.prizes[key];
+    return null;
+  }
+
+  setPrize(variantId, name, file, by) {
+    const v = this.data.variants[variantId];
+    if (!v) throw new Error('Variante no encontrada.');
+    if (!(v.names || []).includes(name)) throw new Error('Esa carta no está en la variante.');
+    if (file && !existsSync(join(this.files, file))) throw new Error('Imagen no encontrada.');
+    v.prizes = { ...(v.prizes || {}) };
+    if (file) v.prizes[name] = file;
+    else delete v.prizes[name];
+    this.log(by, `Imagen de premio ${file ? 'cargada' : 'quitada'}: ${name} · ${v.name}`);
+    this.save();
+  }
+
+  /** Claims of one email address, as the person may see them (no photos, no internal notes). */
+  claimsOf(email) {
+    const e = String(email || '').toLowerCase();
+    if (!e) return [];
+    return Object.values(this.data.claims)
+      .filter((c) => c.email && c.email.toLowerCase() === e && !c.purged)
+      .sort((a, b) => (a.at < b.at ? 1 : -1))
+      .map((c) => {
+        const card = this.data.cards[c.cardId];
+        return { no: c.no, at: c.at, status: c.status, deliveredAt: c.deliveredAt || null, history: c.history.map((h) => ({ at: h.at, what: h.what.replace(/^Rechazado:.*/, 'Rechazado') })), note: c.status === 'rejected' ? (c.history[c.history.length - 1].what.split(': ')[1] || '') : '', card: card ? this.publicCard(card) : null };
+      });
   }
 
   /** The test code goes through the same checks as a real claim, and nothing is saved. */
@@ -462,9 +513,9 @@ export class MysteryPack {
     const email = str(info.email, 120);
     if (name.length < 3) throw new Error('Escribe tu nombre completo.');
     if (phone.replace(/\D/g, '').length < 7) throw new Error('Escribe un número de WhatsApp válido.');
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Revisa tu correo.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Escribe tu correo: ahí te avisamos cuándo retirar tu premio.');
     if (!info.consent) throw new Error('Necesitamos tu permiso para usar estos datos solo para entregarte el premio.');
-    if (s.photoCheck && (!photos.front || !photos.back)) throw new Error('Sube la foto del frente y del reverso de tu tarjeta.');
+    if (s.photoCheck && !photos.front) throw new Error('Sube la foto del frente de tu tarjeta.');
   }
 
   /** Registers a claim. dry = preview (nothing is saved). */
@@ -476,12 +527,12 @@ export class MysteryPack {
     const email = str(info.email, 120);
     if (name.length < 3) throw new Error('Escribe tu nombre completo.');
     if (phone.replace(/\D/g, '').length < 7) throw new Error('Escribe un número de WhatsApp válido.');
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Revisa tu correo.');
-    const delivery = s.delivery.includes(info.delivery) ? info.delivery : s.delivery[0];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Escribe tu correo: ahí te avisamos cuándo retirar tu premio.');
+    const delivery = 'Retiro en persona';
     if (!info.consent) throw new Error('Necesitamos tu permiso para usar estos datos solo para entregarte el premio.');
-    if (s.photoCheck && (!photos.front || !photos.back)) throw new Error('Sube la foto del frente y del reverso de tu tarjeta.');
+    if (s.photoCheck && !photos.front) throw new Error('Sube la foto del frente de tu tarjeta.');
     const no = `C-${String(this.data.seq + 1).padStart(4, '0')}`;
-    if (dry) return { no, at: now(), preview: true };
+    if (dry) return { no, at: now(), preview: true, id: 'preview' };
     this.data.seq += 1;
     const id = randomBytes(8).toString('hex');
     this.data.claims[id] = {
@@ -491,9 +542,10 @@ export class MysteryPack {
       at: now(),
       name,
       phone,
-      email,
+      email: email.toLowerCase(),
+      emailVerified: Boolean(info.emailVerified),
       delivery,
-      address: str(info.address, 300),
+      address: '',
       notes: str(info.notes, 300),
       photos: { front: photos.front || null, back: photos.back || null },
       status: 'pending',
@@ -504,7 +556,7 @@ export class MysteryPack {
     card.updated = now();
     this.log('público', `Canje ${no}: ${card.name || 'carta'} (${(this.data.variants[card.variantId] || {}).abbr} ${card.n})`);
     this.save();
-    return { no, at: this.data.claims[id].at };
+    return { no, at: this.data.claims[id].at, id };
   }
 
   setClaim(claimId, action, by, note = '') {
@@ -517,7 +569,7 @@ export class MysteryPack {
     if (step[0] && c.status !== step[0]) throw new Error('Ese paso no corresponde al estado actual del canje.');
     if (action === 'reject' && c.status === 'delivered') throw new Error('Ya fue entregado.');
     c.status = step[1];
-    c.history.push({ at: now(), by, what: { approve: 'Aprobado', prepare: 'Preparado para entregar', deliver: 'Entregado', reject: `Rechazado${note ? `: ${str(note, 120)}` : ''}` }[action] });
+    c.history.push({ at: now(), by, what: { approve: 'Aprobado', prepare: 'Listo para retirar', deliver: 'Entregado', reject: `Rechazado${note ? `: ${str(note, 120)}` : ''}` }[action] });
     if (card) {
       if (action === 'reject') {
         card.status = 'available';

@@ -2,8 +2,9 @@
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { MysteryPack } from './store.mjs';
+import { createNotify } from './notify.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const STATIC = {
@@ -31,7 +32,7 @@ const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '
 const FILE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
 
 export const CANJE_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 export const CONSOLE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -55,6 +56,36 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
   const mp = new MysteryPack(join(dataDir, 'mp'));
   const claimsDir = join(mp.dir, 'claims');
   mkdirSync(claimsDir, { recursive: true });
+  const notify = createNotify(mp.dir);
+  const origin = (req) => `${String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+  const secure = (req) => String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+
+  // ---------- the person's account: email + one-time code, then a signed cookie (180 days) ----------
+  const USER_KEY = mp.secret('user.key');
+  const userSig = (email, exp) => createHmac('sha256', USER_KEY).update(`u:${email}:${exp}`).digest('base64url');
+  const cleanEmail = (e) => String(e || '').trim().toLowerCase().slice(0, 120);
+  const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+  function userOf(req) {
+    const m = /(?:^|;\s*)chx_u=([A-Za-z0-9_-]+)\.(\d+)\.([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
+    if (!m) return null;
+    const email = Buffer.from(m[1], 'base64url').toString('utf8');
+    const exp = Number(m[2]);
+    if (!emailOk(email) || exp < Date.now() / 1000) return null;
+    const a = Buffer.from(m[3]);
+    const b = Buffer.from(userSig(email, exp));
+    return a.length === b.length && timingSafeEqual(a, b) ? email : null;
+  }
+  function userCookie(req, email) {
+    const exp = Math.floor(Date.now() / 1000) + 180 * 86400;
+    return `chx_u=${Buffer.from(email).toString('base64url')}.${exp}.${userSig(email, exp)}; Path=/; Max-Age=${180 * 86400}; HttpOnly; SameSite=Lax${secure(req) ? '; Secure' : ''}`;
+  }
+  const otps = new Map(); // email → { hash, exp, tries, sent }
+  const otpHash = (email, code) => createHmac('sha256', USER_KEY).update(`otp:${email}:${code}`).digest();
+  setInterval(() => {
+    const t = Date.now();
+    for (const [k, o] of otps) if (o.exp < t) otps.delete(k);
+  }, 600_000).unref();
+  const pickup = () => mp.data.settings.pickup;
   // Personal data of old claims goes away by itself (90 days after delivery).
   const purge = () => {
     for (const f of mp.purge(90)) {
@@ -105,7 +136,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
   function canjeHtml(cfg) {
     // ?v=<content hash>: a new deploy never mixes old CSS with new JS in someone's cache
     const v = (name) => (asset(name) ? `?v=${asset(name).v}` : '');
-    const data = JSON.stringify(cfg).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const data = JSON.stringify({ ...cfg, sfx: `${cfg.assets}/sfx.mp3${v('sfx.mp3')}` }).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
     return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex"><meta name="referrer" content="same-origin"><meta name="theme-color" content="#0a0a0a"><title>Canje · Mystery Pack Chacalde</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="${cfg.assets}/canje.css${v('canje.css')}"></head>
 <body><div id="app" data-cfg="${data}"></div><script src="${cfg.assets}/canje.js${v('canje.js')}"></script></body></html>`;
   }
@@ -117,7 +148,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
     if (req.method !== 'POST') return send(res, 405, 'Method Not Allowed', { ...h, Allow: 'POST' });
     if (!sameSite(req)) return send(res, 403, 'Forbidden', h);
     const st = mp.data.settings;
-    if (!preview && st.campaign.state === 'closed') return out(410, { error: 'La campaña ya terminó.' });
+    if (!preview && st.campaign.state === 'closed' && !['otp', 'verify', 'me', 'logout'].includes(action)) return out(410, { error: 'La campaña ya terminó.' });
     // The test code: always available, never used up, nothing saved. Public only if the owner allows it.
     const testOk = (code) => mp.isTest(code) && (preview || mp.data.test.public);
     if (action === 'check') {
@@ -128,11 +159,66 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       } catch (e) {
         return out(400, { error: e.message });
       }
-      if (testOk(b.code)) return out(200, { card: mp.testCard(), photoCheck: st.photoCheck, delivery: st.delivery, test: true });
+      const extra = { photoCheck: st.photoCheck, pickup: pickup(), mail: notify.mailOn() || preview, user: userOf(req) };
+      if (testOk(b.code)) return out(200, { card: mp.testCard(), ...extra, test: true });
       const card = mp.findByCode(b.code);
       if (!card || card.status === 'void') return out(404, { error: 'Ese código no existe. Revisa que esté bien escrito.' });
       if (card.status !== 'available') return out(409, { error: 'Este código ya fue canjeado.', card: mp.publicCard(card) });
-      return out(200, { card: mp.publicCard(card), photoCheck: st.photoCheck, delivery: st.delivery });
+      return out(200, { card: mp.publicCard(card), ...extra });
+    }
+    if (action === 'otp') {
+      if (!preview && tooMany(req, 'otp', 8, 60 * 60_000)) return out(429, { error: 'Pediste muchos códigos. Espera un rato.' });
+      let b;
+      try {
+        b = await body(req, 2048);
+      } catch (e) {
+        return out(400, { error: e.message });
+      }
+      const email = cleanEmail(b.email);
+      if (!emailOk(email)) return out(400, { error: 'Revisa tu correo.' });
+      const prev = otps.get(email);
+      if (prev && Date.now() - prev.sent < 40_000) return out(429, { error: 'Ya te enviamos un código. Espera unos segundos para pedir otro.' });
+      if (prev && prev.count >= 5 && Date.now() - prev.first < 3600_000) return out(429, { error: 'Pediste muchos códigos para ese correo. Espera un rato.' });
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      otps.set(email, { hash: otpHash(email, code), exp: Date.now() + 10 * 60_000, tries: 0, sent: Date.now(), first: prev && Date.now() - prev.first < 3600_000 ? prev.first : Date.now(), count: (prev && Date.now() - prev.first < 3600_000 ? prev.count : 0) + 1 });
+      try {
+        const r = await notify.otpMail(email, code);
+        // Only the console preview, while Mailjet is not set up: the code comes back so the flow can be tried.
+        return out(200, { sent: true, ...(r && r.dev && preview ? { devCode: code } : {}) });
+      } catch (e) {
+        otps.delete(email);
+        console.error(`mp otp: ${e.message}`);
+        return out(502, { error: 'No pudimos enviar el correo. Revisa que esté bien escrito o prueba en un rato.' });
+      }
+    }
+    if (action === 'verify') {
+      if (!preview && tooMany(req, 'verify', 20, 60 * 60_000)) return out(429, { error: 'Demasiados intentos. Espera un rato.' });
+      let b;
+      try {
+        b = await body(req, 2048);
+      } catch (e) {
+        return out(400, { error: e.message });
+      }
+      const email = cleanEmail(b.email);
+      const o = otps.get(email);
+      if (!o || o.exp < Date.now()) return out(400, { error: 'El código venció. Pide uno nuevo.' });
+      o.tries += 1;
+      if (o.tries > 5) {
+        otps.delete(email);
+        return out(400, { error: 'Demasiados intentos con ese código. Pide uno nuevo.' });
+      }
+      const ok = /^\d{6}$/.test(String(b.code || '')) && timingSafeEqual(o.hash, otpHash(email, String(b.code)));
+      if (!ok) return out(400, { error: 'Ese código no es. Revisa el correo.' });
+      otps.delete(email);
+      return send(res, 200, JSON.stringify({ ok: true, user: email }), { ...h, 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': userCookie(req, email) });
+    }
+    if (action === 'me') {
+      const email = userOf(req);
+      if (!email) return out(401, { error: 'Entra con tu correo.' });
+      return out(200, { user: email, claims: mp.claimsOf(email), pickup: pickup() });
+    }
+    if (action === 'logout') {
+      return send(res, 200, JSON.stringify({ ok: true }), { ...h, 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': `chx_u=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure(req) ? '; Secure' : ''}` });
     }
     if (action === 'photo') {
       if (!preview && tooMany(req, 'photo', 12, 60 * 60_000)) return out(429, { error: 'Demasiadas fotos. Espera un rato.' });
@@ -155,9 +241,16 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       } catch (e) {
         return out(400, { error: e.message });
       }
+      const user = userOf(req);
+      b.email = cleanEmail(b.email);
+      b.emailVerified = Boolean(user && user === b.email);
+      if ((notify.mailOn() || preview) && !b.emailVerified) return out(400, { error: 'Verifica tu correo con el código que te enviamos.', verify: true });
       if (testOk(b.code)) {
         try {
-          return out(200, { ...mp.testClaim(b, { front: b.photos?.front ? 'test' : null, back: b.photos?.back ? 'test' : null }), card: mp.testCard() });
+          const r = mp.testClaim(b, { front: b.photos?.front ? 'test' : null, back: null });
+          const tc = mp.testCard();
+          notify.claimToTelegram({ claim: { ...b, no: 'PRUEBA', at: new Date().toISOString() }, card: tc, variant: { name: tc.variant, total: 1 }, origin: origin(req), consoleBase: base, photo: null, test: true });
+          return out(200, { ...r, card: tc, pickup: pickup() });
         } catch (e) {
           return out(400, { error: e.message });
         }
@@ -168,7 +261,19 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       const photos = preview ? { front: b.photos?.front ? 'preview' : null, back: b.photos?.back ? 'preview' : null } : { front: ok(b.photos?.front) ? b.photos.front : null, back: ok(b.photos?.back) ? b.photos.back : null };
       try {
         const r = mp.claim(card, b, photos, { dry: preview });
-        return out(200, { ...r, card: mp.publicCard(card) });
+        if (!preview) {
+          const c = mp.data.claims[r.id];
+          const v = mp.data.variants[card.variantId] || {};
+          let photo = null;
+          try {
+            if (c.photos.front) photo = readFileSync(join(claimsDir, c.photos.front));
+          } catch {
+            photo = null;
+          }
+          notify.claimToTelegram({ claim: c, card, variant: v, origin: origin(req), consoleBase: base, photo });
+          notify.statusMail({ claim: c, card, variant: v, pickup: pickup(), origin: origin(req) });
+        }
+        return out(200, { ...r, card: mp.publicCard(card), pickup: pickup() });
       } catch (e) {
         return out(e.code === 'taken' ? 409 : 400, { error: e.message });
       }
@@ -206,11 +311,13 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       const open = mp.campaignOpen();
       const h = publicHeaders;
       if (path === '/canje' || path === '/canje/') {
-        return send(res, 200, canjeHtml({ api: '/api/canje', assets: '/canje/s', preview: false, closed: !open }), { ...h, 'Content-Security-Policy': CANJE_CSP, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+        return send(res, 200, canjeHtml({ api: '/api/canje', assets: '/canje/s', preview: false, closed: !open }), { ...h, 'Content-Security-Policy': CANJE_CSP, 'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()', 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       }
       if (path.startsWith('/canje/s/')) return canjeAsset(res, path.slice('/canje/s/'.length), h);
       if (path.startsWith('/api/canje/')) {
-        if (!open) return send(res, 410, JSON.stringify({ error: 'La campaña ya terminó.' }), { ...h, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        // After the deadline people can still sign in and follow their claims; only new claims stop.
+        const account = ['otp', 'verify', 'me', 'logout'].includes(path.slice('/api/canje/'.length));
+        if (!open && !account) return send(res, 410, JSON.stringify({ error: 'La campaña ya terminó.' }), { ...h, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         return canjeApi(req, res, path.slice('/api/canje/'.length), { preview: false });
       }
       return false;
@@ -245,7 +352,8 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       }
       if (!sub.startsWith('/api/')) return send(res, 404, 'Not Found', headers);
       const action = sub.slice('/api/'.length);
-      if (req.method === 'GET' && action === 'state') return json(res, 200, { ...mp.view(), me });
+      const view = () => ({ ...mp.view(), notify: me.owner ? { telegram: notify.telegramView(), mail: notify.mailView() } : null });
+      if (req.method === 'GET' && action === 'state') return json(res, 200, { ...view(), me });
       if (req.method !== 'POST') return send(res, 405, 'Method Not Allowed', { ...headers, Allow: 'GET, POST' });
       if (!sameSite(req)) return send(res, 403, 'Forbidden', headers);
       const by = me.user;
@@ -278,14 +386,14 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
           }
           case 'design': {
             const d = mp.saveDesign(await body(req), by);
-            return json(res, 200, { ...mp.view(), saved: d.id });
+            return json(res, 200, { ...view(), saved: d.id });
           }
           case 'design-delete':
             mp.deleteDesign((await body(req)).id, by);
             break;
           case 'variant': {
             const v = mp.saveVariant(await body(req), by);
-            return json(res, 200, { ...mp.view(), saved: v.id });
+            return json(res, 200, { ...view(), saved: v.id });
           }
           case 'variant-delete':
             mp.deleteVariant((await body(req)).id, by);
@@ -295,9 +403,48 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
             break;
           case 'claim': {
             const b = await body(req);
-            mp.setClaim(b.id, b.action, by, b.note);
+            const c = mp.setClaim(b.id, b.action, by, b.note);
+            const card = mp.data.cards[c.cardId] || {};
+            notify.statusMail({ claim: c, card, variant: mp.data.variants[card.variantId] || {}, pickup: pickup(), origin: origin(req) });
             break;
           }
+          case 'prize': {
+            const b = await body(req);
+            mp.setPrize(b.variantId, b.name, b.file || null, by);
+            break;
+          }
+          case 'telegram-token': {
+            if (!me.owner) throw new Error('Solo el dueño configura los avisos.');
+            await notify.setTelegramToken((await body(req)).token);
+            mp.log(by, 'Telegram: bot configurado');
+            break;
+          }
+          case 'telegram-link': {
+            if (!me.owner) throw new Error('Solo el dueño configura los avisos.');
+            const who = await notify.linkTelegram();
+            mp.log(by, `Telegram conectado (${who})`);
+            break;
+          }
+          case 'telegram-test':
+            if (!me.owner) throw new Error('Solo el dueño configura los avisos.');
+            await notify.telegramTest();
+            break;
+          case 'telegram-clear':
+            if (!me.owner) throw new Error('Solo el dueño configura los avisos.');
+            notify.clearTelegram();
+            mp.log(by, 'Telegram desconectado');
+            break;
+          case 'mailjet': {
+            if (!me.owner) throw new Error('Solo el dueño configura los avisos.');
+            await notify.setMailjet(await body(req));
+            mp.log(by, 'Correo (Mailjet) configurado');
+            break;
+          }
+          case 'mailjet-clear':
+            if (!me.owner) throw new Error('Solo el dueño configura los avisos.');
+            notify.clearMailjet();
+            mp.log(by, 'Correo (Mailjet) desconectado');
+            break;
           case 'codes': {
             const b = await body(req);
             return json(res, 200, { codes: mp.exportCodes(b.variantId, by, ['print', 'images'].includes(b.purpose) ? b.purpose : 'preview') });
@@ -309,12 +456,12 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
           case 'codes-regen': {
             if (!me.owner) throw new Error('Solo el dueño puede regenerar los códigos.');
             const n = mp.regenerateCodes(by);
-            return json(res, 200, { ...mp.view(), regenerated: n });
+            return json(res, 200, { ...view(), regenerated: n });
           }
           default:
             return send(res, 404, 'Not Found', headers);
         }
-        return json(res, 200, mp.view());
+        return json(res, 200, view());
       } catch (e) {
         return fail(res, e);
       }
