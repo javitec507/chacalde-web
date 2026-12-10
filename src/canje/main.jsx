@@ -5,6 +5,18 @@ import { loadFonts } from './lib.js';
 import { setSpriteUrl } from './sound.js';
 import './canje.css';
 
+// Make copying the card art a chore: no right-click menu (except in the text fields), no dragging images
+// out, no long-press "save image" on phones (CSS), no Ctrl/Cmd+S. Not a lock, a deterrent.
+document.addEventListener('contextmenu', (e) => {
+  if (!(e.target instanceof Element && e.target.closest('input, textarea'))) e.preventDefault();
+});
+document.addEventListener('dragstart', (e) => {
+  if (e.target instanceof Element && (e.target.tagName === 'IMG' || e.target.closest('.holo, .sample-card, .rv-card, .cardbox, .pk'))) e.preventDefault();
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) e.preventDefault();
+});
+
 const root = document.getElementById('app');
 const cfg = JSON.parse(root.dataset.cfg);
 loadFonts(cfg.assets);

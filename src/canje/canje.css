@@ -240,3 +240,7 @@ label.f input:focus,label.f textarea:focus{outline:2px solid #fff;outline-offset
   .step--mis{grid-template-columns:minmax(0,640px)}
   .claims{max-height:56vh}
 }
+
+/* the art is shown, not handed over: no dragging, no selecting, no long-press "save image" */
+.app img,.pk img{-webkit-user-drag:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;pointer-events:none}
+.holo,.sample-card,.rv-card,.cardbox,.pk,.chip,.claim{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
