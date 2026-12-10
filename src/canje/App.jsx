@@ -14,6 +14,13 @@ const EMPTY_FORM = { name: '', phone: '', email: '', delivery: '', address: '', 
 const EASE = [0.22, 1, 0.36, 1];
 const PHONE_OK = (p) => String(p || '').replace(/\D/g, '').length >= 7;
 const EMAIL_OK = (e) => !e || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+// What people type, shaped like the printed code: XXXX-XXXX-XXXX (letters and numbers only).
+const shape = (v) =>
+  String(v || '')
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .slice(0, 12)
+    .replace(/(.{4})(?=.)/g, '$1-');
 const fade = (i = 0) => ({ initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: { delay: 0.1 + i * 0.07, duration: 0.4, ease: EASE } });
 
 function readHash() {
@@ -84,7 +91,7 @@ export default function App({ cfg }) {
   const [S, setS] = useState(() => ({
     step: cfg.closed ? 'closed' : 'loading',
     dir: 1,
-    code: hashCode,
+    code: shape(hashCode),
     card: null,
     taken: false,
     photoCheck: true,
@@ -243,7 +250,7 @@ export default function App({ cfg }) {
         className="step--code"
         visual={<Sample assets={cfg.assets} />}
         actions={
-          <button className="btn" type="submit" form="code-form" disabled={S.busy || S.code.trim().length < 8}>
+          <button className="btn" type="submit" form="code-form" disabled={S.busy || S.code.replace(/[^0-9A-Z]/gi, '').length < 12}>
             {S.busy ? 'Revisando…' : 'Revisar código'}
           </button>
         }
@@ -263,10 +270,10 @@ export default function App({ cfg }) {
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck="false"
-            maxLength={24}
-            placeholder="MP26-XX-XXXX-XXXX"
+            maxLength={14}
+            placeholder="XXXX-XXXX-XXXX"
             value={S.code}
-            onChange={(e) => patch({ code: e.target.value.toUpperCase(), err: '' })}
+            onChange={(e) => patch({ code: shape(e.target.value), err: '' })}
             aria-label="Código de canje"
             aria-invalid={Boolean(S.err)}
           />
