@@ -19,7 +19,7 @@ export function Header({ onBack }) {
   return (
     <header className="site-header">
       <div className="site-header__in">
-        <a className="brand" href="/" aria-label="Chacalde, inicio">
+        <a className="brand" href="/certificado" aria-label="Chacalde, inicio del certificado">
           <img src="/img/logo-white.png" alt="Chacalde" width="95" height="34" />
           <span>
             Disque
