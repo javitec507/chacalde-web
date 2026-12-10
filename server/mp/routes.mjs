@@ -300,6 +300,8 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
             const b = await body(req);
             return json(res, 200, { codes: mp.exportCodes(b.variantId, by, b.purpose === 'print' ? 'print' : 'preview') });
           }
+          case 'codes-all':
+            return json(res, 200, { codes: mp.exportAllCodes(by) });
           default:
             return send(res, 404, 'Not Found', headers);
         }

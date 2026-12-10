@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt } from 'node:crypto';
 
 export const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // 31 symbols: no 0/O, 1/I/L
-const RAND = 7; // + 1 check symbol = 8
+const RAND = 11; // + 1 check symbol = 12, printed as XXXX-XXXX-XXXX (no prefix)
+export const CORE = RAND + 1;
 
 export const FIELD_KEYS = ['name', 'variant', 'number', 'code', 'qr', 'edition', 'expires', 'text'];
 export const FONTS = ['archivo', 'atkinson', 'atkinson-regular', 'doto'];
@@ -25,11 +26,13 @@ function checkSymbol(chars) {
   return ALPHABET[sum % ALPHABET.length];
 }
 
-/** The 8 identifying symbols of anything typed or scanned ("mp26-hl-k7q4 9xwd" → "K7Q49XWD"), or null. */
+/** The 12 symbols of anything typed or scanned ("k7q4 9xwd-m3pa" → "K7Q49XWDM3PA"), or null. */
+export const formatCode = (core) => `${core.slice(0, 4)}-${core.slice(4, 8)}-${core.slice(8)}`;
+
 export function coreOf(input) {
   const s = String(input || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
-  const core = s.slice(-8);
-  if (core.length !== 8 || [...core].some((c) => !ALPHABET.includes(c))) return null;
+  const core = s.slice(-CORE);
+  if (core.length !== CORE || [...core].some((c) => !ALPHABET.includes(c))) return null;
   return checkSymbol(core.slice(0, RAND)) === core[RAND] ? core : null;
 }
 
@@ -68,7 +71,7 @@ export class MysteryPack {
       if (e.code !== 'ENOENT') console.error(`mp: no se pudo leer ${this.file}: ${e.message}`);
     }
     // The test code: never used up, never saves anything. Works in the console preview; on the public page only if the owner allows it.
-    if (!this.data.test || !this.data.test.enc) {
+    if (!this.data.test || !this.data.test.enc || this.decrypt(this.data.test.enc).length !== CORE) {
       const core = this.newCore();
       this.data.test = { enc: this.encrypt(core), hash: this.hash(core), public: false, changedAt: now(), changedBy: 'sistema' };
       try {
@@ -135,15 +138,12 @@ export class MysteryPack {
   }
 
   fullCode(card) {
-    const v = this.data.variants[card.variantId];
-    const core = this.decrypt(card.codeEnc);
-    return `${this.data.settings.edition.code}-${v ? v.abbr : 'XX'}-${core.slice(0, 4)}-${core.slice(4)}`;
+    return formatCode(this.decrypt(card.codeEnc));
   }
 
   // ---------- test code ----------
   testCode() {
-    const core = this.decrypt(this.data.test.enc);
-    return `${this.data.settings.edition.code}-PR-${core.slice(0, 4)}-${core.slice(4)}`;
+    return formatCode(this.decrypt(this.data.test.enc));
   }
 
   isTest(input) {
@@ -298,17 +298,25 @@ export class MysteryPack {
     const isNew = !(input.id && this.data.variants[input.id]);
     const v = isNew ? { id: id('v'), created: now() } : this.data.variants[input.id];
     const abbr = str(input.abbr, 3).toUpperCase().replace(/[^0-9A-Z]/g, '');
-    if (abbr.length < 1) throw new Error('La abreviatura necesita 1 a 3 letras o números (ej. HL).');
+    if (abbr.length < 1) throw new Error('La abreviatura necesita 1 a 3 letras o números (ej. BR).');
     const clash = Object.values(this.data.variants).find((o) => o.id !== v.id && o.abbr === abbr);
     if (clash) throw new Error(`La abreviatura ${abbr} ya la usa "${clash.name}".`);
     const total = clamp(Math.round(num(input.total, 1)), 1, 5000);
+    // Cards of this variant: each one numbered 1..tiraje on its own (Chacalde 01/10…10/10, Tina 01/10…).
+    // With no list, it is one series 1..tiraje and each card gets its name by hand.
+    const seen = new Set();
+    const names = (Array.isArray(input.names) ? input.names : [])
+      .map((x) => str(x, 60))
+      .filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()))
+      .slice(0, 200);
+    if (names.length * total > 5000) throw new Error('Máximo 5000 cartas por variante.');
+    const series = names.length ? names : [''];
+    const keep = new Set(series.flatMap((nm) => Array.from({ length: total }, (_, i) => `${nm}|${i + 1}`)));
     const cards = this.cardsOf(v.id);
-    if (!isNew && total < cards.length) {
-      const drop = cards.filter((c) => c.n > total);
-      if (drop.some((c) => c.status !== 'available')) throw new Error('No se puede bajar el tiraje: hay cartas por encima de ese número que ya se canjearon.');
-      if (this.data.exports.some((e) => e.variantId === v.id)) {
-        if (!input.confirmShrink) throw new Error('Esa variante ya se exportó a imprenta. Confirma para bajar el tiraje (los números de arriba se anulan).');
-      }
+    const drop = isNew ? [] : cards.filter((c) => !keep.has(`${c.series || ''}|${c.n}`));
+    if (drop.length) {
+      if (drop.some((c) => c.status !== 'available')) throw new Error('No se puede quitar esas cartas: alguna ya se canjeó.');
+      if (this.data.exports.some((e) => e.variantId === v.id) && !input.confirmShrink) throw new Error('Esa variante ya se exportó a imprenta. Confirma para quitar cartas (sus códigos se anulan).');
       for (const c of drop) delete this.data.cards[c.id];
     }
     v.name = str(input.name, 50) || 'Variante';
@@ -316,19 +324,23 @@ export class MysteryPack {
     v.color = /^#[0-9a-f]{6}$/i.test(input.color) ? input.color.toLowerCase() : '#c0c0c0';
     v.effect = ['none', 'holo', 'reverse', 'refractor', 'super', 'oneofone'].includes(input.effect) ? input.effect : 'holo';
     v.total = total;
+    v.names = names;
     v.protector = str(input.protector, 60);
     v.finish = str(input.finish, 80);
     v.designId = input.designId && this.data.designs[input.designId] ? input.designId : null;
     v.updated = now();
     this.data.variants[v.id] = v;
-    const have = new Set(this.cardsOf(v.id).map((c) => c.n));
-    for (let n = 1; n <= total; n += 1) {
-      if (have.has(n)) continue;
-      const core = this.newCore();
-      const cid = id('c');
-      this.data.cards[cid] = { id: cid, variantId: v.id, n, name: '', codeHash: this.hash(core), codeEnc: this.encrypt(core), last4: core.slice(4), designId: null, location: '', status: 'available', updated: now() };
+    const have = new Set(this.cardsOf(v.id).map((c) => `${c.series || ''}|${c.n}`));
+    for (const nm of series) {
+      for (let n = 1; n <= total; n += 1) {
+        if (have.has(`${nm}|${n}`)) continue;
+        const core = this.newCore();
+        const cid = id('c');
+        this.data.cards[cid] = { id: cid, variantId: v.id, series: nm, n, name: nm, codeHash: this.hash(core), codeEnc: this.encrypt(core), last4: core.slice(-4), designId: null, location: '', status: 'available', updated: now() };
+      }
     }
-    this.log(by, `${isNew ? 'Variante creada' : 'Variante editada'}: ${v.name} (${v.abbr}) · tiraje ${total}`);
+    const count = this.cardsOf(v.id).length;
+    this.log(by, `${isNew ? 'Variante creada' : 'Variante editada'}: ${v.name} (${v.abbr}) · ${names.length ? `${names.length} cartas × ${total}` : `tiraje ${total}`} = ${count}`);
     this.save();
     return v;
   }
@@ -344,9 +356,12 @@ export class MysteryPack {
   }
 
   cardsOf(variantId) {
+    const v = this.data.variants[variantId];
+    const order = new Map(((v && v.names) || []).map((nm, i) => [nm, i]));
+    const at = (c) => (order.has(c.series) ? order.get(c.series) : 999);
     return Object.values(this.data.cards)
       .filter((c) => c.variantId === variantId)
-      .sort((a, b) => a.n - b.n);
+      .sort((a, b) => at(a) - at(b) || a.n - b.n);
   }
 
   updateCards(list, by) {
@@ -372,13 +387,24 @@ export class MysteryPack {
   exportCodes(variantId, by, purpose) {
     const v = this.data.variants[variantId];
     if (!v) throw new Error('Variante no encontrada.');
-    const rows = this.cardsOf(variantId).map((c) => ({ id: c.id, n: c.n, code: this.fullCode(c) }));
+    const rows = this.cardsOf(variantId).map((c) => ({ id: c.id, n: c.n, name: c.name, code: this.fullCode(c) }));
     if (purpose === 'print') {
       this.data.exports.unshift({ at: now(), by, variantId, variant: v.name, count: rows.length });
       this.data.exports.length = Math.min(this.data.exports.length, 200);
       this.log(by, `Exportó a imprenta: ${v.name} (${rows.length})`);
       this.save();
     }
+    return rows;
+  }
+
+  /** Every code of the edition, one row per redemption card (the master list). Logged. */
+  exportAllCodes(by) {
+    const vs = Object.values(this.data.variants).sort((a, b) => (a.created < b.created ? -1 : 1));
+    const rows = vs.flatMap((v) => this.cardsOf(v.id).map((c) => ({ id: c.id, variantId: v.id, variant: v.name, abbr: v.abbr, name: c.name, n: c.n, total: v.total, code: this.fullCode(c), status: c.status })));
+    this.data.exports.unshift({ at: now(), by, variantId: null, variant: 'Lista completa de códigos', count: rows.length });
+    this.data.exports.length = Math.min(this.data.exports.length, 200);
+    this.log(by, `Descargó la lista completa de códigos (${rows.length})`);
+    this.save();
     return rows;
   }
 

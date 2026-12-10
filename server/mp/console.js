@@ -20,7 +20,12 @@
   const bleedH = () => setup().trimH + 2 * setup().bleed;
   const variants = () => Object.values(S.variants).sort((a, b) => (a.created < b.created ? -1 : 1));
   const designs = () => Object.values(S.designs).sort((a, b) => (a.created < b.created ? -1 : 1));
-  const cardsOf = (vid) => S.cards.filter((c) => c.variantId === vid).sort((a, b) => a.n - b.n);
+  // Each card's numbers together, in the order of the variant's list (Chacalde 01–10, then Chacalde Móvil 01–10…).
+  const cardsOf = (vid) => {
+    const order = new Map((((S.variants[vid] || {}).names) || []).map((nm, i) => [nm, i]));
+    const at = (c) => (order.has(c.series) ? order.get(c.series) : 999);
+    return S.cards.filter((c) => c.variantId === vid).sort((a, b) => at(a) - at(b) || a.n - b.n);
+  };
   const designFor = (card) => S.designs[card.designId] || S.designs[(S.variants[card.variantId] || {}).designId] || S.designs[S.settings.defaultDesign] || null;
   const slug = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
 
@@ -78,12 +83,12 @@
   // ---------- card data used to print ----------
   function ctxFor(card, code) {
     const v = S.variants[card.variantId] || {};
-    const full = code || `${S.settings.edition.code}-${v.abbr || 'XX'}-••••-${card.last4 || '••••'}`;
+    const full = code || `••••-••••-${card.last4 || '••••'}`;
     return { name: card.name, variant: v.name, n: card.n, total: v.total, code: full, edition: S.settings.edition.name, expires: S.settings.edition.expires, url: `${location.origin}/canje#${full}` };
   }
   function sampleCtx() {
     const card = S.cards.find((c) => c.id === ui.sample) || S.cards[0];
-    if (!card) return { name: 'Nombre del premio', variant: 'Holo', n: 3, total: 25, code: `${S.settings.edition.code}-HL-K7Q4-9XWD`, edition: S.settings.edition.name, expires: S.settings.edition.expires, url: `${location.origin}/canje#${S.settings.edition.code}-HL-K7Q4-9XWD` };
+    if (!card) return { name: 'Nombre del premio', variant: 'Black Refractor', n: 3, total: 10, code: 'K7Q4-9XWD-M3PA', edition: S.settings.edition.name, expires: S.settings.edition.expires, url: `${location.origin}/canje#K7Q4-9XWD-M3PA` };
     const code = (ui.codes[card.variantId] || {})[card.id];
     return { ...ctxFor(card, code), name: card.name || 'Nombre del premio' };
   }
@@ -272,17 +277,18 @@ ${CFG.owner ? `<div class="row" style="margin-top:14px;align-items:center;gap:16
     const items = list
       .map((v) => {
         const cs = cardsOf(v.id);
-        return `<button class="vitem" data-act="pick-v" data-id="${v.id}" aria-current="${v.id === ui.variantId}"><span class="sw" style="background:${esc(v.color)}"></span><span><b>${esc(v.name)} <span class="pill">${esc(v.abbr)}</span></b><small>${cs.length} cartas · ${cs.filter((c) => c.name.trim()).length} con nombre · ${esc(EFFECTS[v.effect] || '')}</small></span></button>`;
+        return `<button class="vitem" data-act="pick-v" data-id="${v.id}" aria-current="${v.id === ui.variantId}"><span class="sw" style="background:${esc(v.color)}"></span><span><b>${esc(v.name)} <span class="pill">${esc(v.abbr)}</span></b><small>${v.names && v.names.length ? `${v.names.length} cartas × ${v.total} = ${cs.length}` : `${cs.length} cartas · ${cs.filter((c) => c.name.trim()).length} con nombre`} · ${esc(EFFECTS[v.effect] || '')}</small></span></button>`;
       })
       .join('');
     const form = f
       ? `<section class="card"><h2 class="display">${f.id ? 'Editar variante' : 'Nueva variante'}</h2>
 <div class="row"><div class="f grow"><label>Nombre</label><input id="v-name" value="${esc(f.name)}" placeholder="Holo, Refractor, Super Refractor…" maxlength="50"></div><div class="f w1"><label>Abreviatura</label><input id="v-abbr" value="${esc(f.abbr)}" placeholder="HL" maxlength="3"></div></div>
-<div class="row" style="margin-top:10px"><div class="f"><label>Color</label><input id="v-color" type="color" value="${esc(f.color)}"></div><div class="f grow"><label>Brillo en la web</label><select id="v-effect">${Object.entries(EFFECTS).map(([k, l]) => `<option value="${k}"${k === f.effect ? ' selected' : ''}>${l}</option>`).join('')}</select></div><div class="f w1"><label>Tiraje</label><input id="v-total" type="number" min="1" max="5000" value="${f.total}"></div></div>
+<div class="row" style="margin-top:10px"><div class="f"><label>Color</label><input id="v-color" type="color" value="${esc(f.color)}"></div><div class="f grow"><label>Brillo en la web</label><select id="v-effect">${Object.entries(EFFECTS).map(([k, l]) => `<option value="${k}"${k === f.effect ? ' selected' : ''}>${l}</option>`).join('')}</select></div><div class="f w1"><label>Tiraje por carta</label><input id="v-total" type="number" min="1" max="5000" value="${f.total}"></div></div>
+<div class="row" style="margin-top:10px"><div class="f grow"><label>Cartas de esta variante (una por línea)</label><textarea id="v-names" style="min-height:120px" placeholder="Chacalde&#10;Chacalde Móvil&#10;Tina">${esc((f.names || []).join('\n'))}</textarea></div></div>
 <div class="row" style="margin-top:10px"><div class="f grow"><label>Acabado de imprenta</label><input id="v-finish" value="${esc(f.finish)}" placeholder="Foil holográfico, cartulina refractora…" maxlength="80"></div></div>
 <div class="row" style="margin-top:10px"><div class="f grow"><label>Protector para entregar</label><input id="v-prot" list="prot" value="${esc(f.protector)}" maxlength="60"><datalist id="prot">${PROTECTORS.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></div></div>
 <div class="row" style="margin-top:10px"><div class="f grow"><label>Diseño de la variante</label><select id="v-design"><option value="">Usar el diseño por defecto</option>${designs().map((d) => `<option value="${d.id}"${d.id === f.designId ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div></div>
-<p class="note" style="margin-top:12px">Al guardar, el sistema crea las cartas numeradas del 1 al tiraje, cada una con su código único (${esc(S.settings.edition.code)}-${esc(f.abbr || 'XX')}-XXXX-XXXX).</p>
+<p class="note" style="margin-top:12px">Al guardar, el sistema crea cada carta numerada del 1 al tiraje (ej. 01/10 … 10/10 por carta), cada una con su código único al azar: XXXX-XXXX-XXXX. Si dejas la lista vacía, es una sola serie y le pones nombre a cada carta después.</p>
 <div class="row">${f.confirmShrink ? '<p class="note" style="color:var(--warn)">Esta variante ya se exportó: guardar baja el tiraje y anula los números de arriba.</p>' : ''}<button class="btn primary" data-act="save-v">Guardar variante</button><button class="btn" data-act="cancel-v">Cancelar</button>${f.id ? '<button class="btn danger" data-act="del-v">Borrar</button>' : ''}</div></section>`
       : '';
     let cardsHtml = '<section class="card"><p class="note">Crea tu primera variante para generar sus cartas.</p></section>';
@@ -298,7 +304,7 @@ ${CFG.owner ? `<div class="row" style="margin-top:14px;align-items:center;gap:16
           return `<tr><td class="n">${P.pad(c.n, sel.total)}/${sel.total}</td><td><input data-edit="name" data-id="${c.id}" value="${esc(name)}" placeholder="Nombre del premio" maxlength="80"></td>
 <td><input data-edit="location" data-id="${c.id}" value="${esc(loc)}" placeholder="Caja A · 12" maxlength="40"></td>
 <td><select data-edit="designId" data-id="${c.id}"><option value="">De la variante</option>${designs().map((d) => `<option value="${d.id}"${d.id === dsel ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></td>
-<td style="font-family:Doto,monospace;font-weight:900;white-space:nowrap">${esc(codes ? codes[c.id] : `${S.settings.edition.code}-${sel.abbr}-••••-${c.last4}`)}</td>
+<td style="font-family:Doto,monospace;font-weight:900;white-space:nowrap">${esc(codes ? codes[c.id] : `••••-••••-${c.last4}`)}</td>
 <td><span class="pill${c.status === 'available' ? '' : ' ok'}">${esc({ available: 'Sin canjear', claimed: 'Canjeada', approved: 'Aprobada', prepared: 'Preparada', delivered: 'Entregada', void: 'Anulada' }[c.status] || c.status)}</span></td>
 <td><button class="btn sm" data-act="pdf-card" data-id="${c.id}">PDF</button></td></tr>`;
         })
@@ -589,7 +595,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
       .join('');
     const ex = S.exports.map((e) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(e.at).toLocaleString('es-PA'))}</td><td>${esc(e.by)}</td><td>${esc(e.variant)}</td><td>${e.count} cartas</td></tr>`).join('');
     return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">Un PDF por variante: frente y reverso alternados (tiro y retiro), a tamaño final con sangrado${S.settings.card.marks ? ' y marcas de corte' : ''}. Textos y QR en vectores.</p></div>
-<div class="row"><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
+<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
 <section class="card"><h2 class="display">Exportaciones</h2><p class="note">Cada PDF de imprenta queda registrado.</p><div class="tablewrap"><table><tbody>${ex || '<tr><td>Ninguna todavía.</td></tr>'}</tbody></table></div></section>`;
   }
 
@@ -693,7 +699,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         ui.paste = false;
         return render();
       case 'new-v':
-        ui.vform = { name: '', abbr: '', color: '#c9c9c9', effect: 'holo', total: 10, protector: PROTECTORS[0], finish: '', designId: '' };
+        ui.vform = { name: '', abbr: '', color: '#c9c9c9', effect: 'holo', total: 10, names: [], protector: PROTECTORS[0], finish: '', designId: '' };
         return render();
       case 'edit-v':
         ui.vform = { ...S.variants[ui.variantId] };
@@ -703,7 +709,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         return render();
       case 'save-v': {
         const f = ui.vform;
-        const data = { ...f, name: $('#v-name').value, abbr: $('#v-abbr').value, color: $('#v-color').value, effect: $('#v-effect').value, total: $('#v-total').value, finish: $('#v-finish').value, protector: $('#v-prot').value, designId: $('#v-design').value };
+        const data = { ...f, name: $('#v-name').value, abbr: $('#v-abbr').value, color: $('#v-color').value, effect: $('#v-effect').value, total: $('#v-total').value, names: $('#v-names').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean), finish: $('#v-finish').value, protector: $('#v-prot').value, designId: $('#v-design').value };
         return act(async () => {
           try {
             const r = await api('variant', data);
@@ -848,6 +854,18 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         render();
         return act(() => printVariant(v), 'PDF de imprenta listo.');
       }
+      case 'codes-all':
+        return act(async () => {
+          const { codes } = await api('codes-all', {});
+          const head = ['n', 'carta', 'variante', 'abreviatura', 'numero', 'codigo', 'enlace_qr', 'estado'];
+          const lines = [head.join(',')];
+          codes.forEach((r, i) => {
+            const row = [i + 1, r.name, r.variant, r.abbr, `${P.pad(r.n, r.total)}/${r.total}`, r.code, `${location.origin}/canje#${r.code}`, r.status === 'available' ? 'sin canjear' : r.status];
+            lines.push(row.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(','));
+          });
+          download(`\ufeff${lines.join('\n')}\n`, `${S.settings.edition.code}_lista-de-codigos_${codes.length}.csv`, 'text/csv');
+          S = await api('state');
+        }, 'Lista descargada. Guárdala en un lugar seguro: con esos códigos se canjean los premios.');
       case 'spec':
         return act(async () => {
           const rows = variants().map((v) => ({ ...v, file: `${S.settings.edition.code}_${v.abbr}_${slug(v.name)}_tiro-retiro.pdf` }));
