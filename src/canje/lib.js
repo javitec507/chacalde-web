@@ -4,7 +4,7 @@ export const num = (c) => `${pad(c.n, c.total)}/${c.total}`;
 const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('/') : '');
 
 const MM_PT = 25.4 / 72;
-const CSS_FONTS = { archivo: 'MPArchivo', atkinson: 'MPAtkinson', 'atkinson-regular': 'MPAtkinsonR', doto: 'MPDoto' };
+const CSS_FONTS = { archivo: 'MPArchivo', atkinson: 'MPAtkinson', 'atkinson-regular': 'MPAtkinsonR', doto: 'MPDoto', montserrat: 'MPMont', 'montserrat-italic': 'MPMontI' };
 
 let fontsReady = Promise.resolve();
 export function loadFonts(assets) {
@@ -13,7 +13,9 @@ export function loadFonts(assets) {
       ['MPArchivo', 'archivo-display.ttf'],
       ['MPAtkinson', 'atkinson-700.ttf'],
       ['MPAtkinsonR', 'atkinson-400.ttf'],
-      ['MPDoto', 'doto-900.ttf']
+      ['MPDoto', 'doto-900.ttf'],
+      ['MPMont', 'montserrat-800.ttf'],
+      ['MPMontI', 'montserrat-800i.ttf']
     ].map(([fam, file]) =>
       new FontFace(fam, `url(${assets}/${file})`)
         .load()

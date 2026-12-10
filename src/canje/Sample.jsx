@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, useSpring, useTransform } from 'motion/react';
 
-// Where the code sits on the front of the sample card (percent of the card). Matches the sample art.
-const CODE_ZONE = { left: '9.6%', top: '73.4%', width: '80.8%', height: '11.9%' };
+// Where the code sits on the front of the Redemption Card (percent of the card): the "Código de redención" box.
+const CODE_ZONE = { left: '10.3%', top: '78.9%', width: '79.4%', height: '11%' };
 
 /**
  * The sample Redemption Card (no foil: only prize cards shine). Shows its back, turns to the front
