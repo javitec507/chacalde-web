@@ -281,7 +281,15 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
     return send(res, 404, 'Not Found', h);
   }
 
-  function canjeAsset(res, name, h) {
+  // Images only load inside the page: opening one in its own tab or from another site gets nothing.
+  // (Browsers that send Sec-Fetch headers; a deterrent against easy copying, not a lock.)
+  const pageOnly = (req) => {
+    const dest = req.headers['sec-fetch-dest'];
+    const site = req.headers['sec-fetch-site'];
+    return dest === 'document' || dest === 'iframe' || (site && site !== 'same-origin');
+  };
+  function canjeAsset(req, res, name, h) {
+    if (/\.(png|jpe?g|webp)$/i.test(name) && pageOnly(req)) return send(res, 404, 'Not Found', h);
     if (name.startsWith('art/')) {
       const file = name.slice(4);
       if (!/^[a-f0-9]{24}\.(png|jpg|webp)$/.test(file) || !mp.artAllowed(file) || !existsSync(join(mp.files, file))) return send(res, 404, 'Not Found', h);
@@ -289,7 +297,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
     }
     const a = PUBLIC_ASSETS.has(name) && asset(name);
     if (!a) return send(res, 404, 'Not Found', h);
-    return send(res, 200, a.buf, { ...h, 'Content-Type': a.type, 'Cache-Control': 'public, max-age=300' });
+    return send(res, 200, a.buf, { ...h, 'Content-Type': a.type, 'Cache-Control': /\.(png|jpe?g|webp)$/i.test(name) ? 'private, max-age=300' : 'public, max-age=300', Vary: 'Sec-Fetch-Dest, Sec-Fetch-Site' });
   }
 
   async function body(req, limit = 2_000_000) {
@@ -313,7 +321,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       if (path === '/canje' || path === '/canje/') {
         return send(res, 200, canjeHtml({ api: '/api/canje', assets: '/canje/s', preview: false, closed: !open }), { ...h, 'Content-Security-Policy': CANJE_CSP, 'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()', 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       }
-      if (path.startsWith('/canje/s/')) return canjeAsset(res, path.slice('/canje/s/'.length), h);
+      if (path.startsWith('/canje/s/')) return canjeAsset(req, res, path.slice('/canje/s/'.length), h);
       if (path.startsWith('/api/canje/')) {
         // After the deadline people can still sign in and follow their claims; only new claims stop.
         const account = ['otp', 'verify', 'me', 'logout'].includes(path.slice('/api/canje/'.length));
@@ -336,7 +344,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       if (sub === '/canje') {
         return send(res, 200, canjeHtml({ api: `${base}/canje-api`, assets: `${base}/canje-s`, preview: true, closed: false }), { ...headers, 'Content-Security-Policy': CANJE_CSP, 'Content-Type': 'text/html; charset=utf-8' });
       }
-      if (sub.startsWith('/canje-s/')) return canjeAsset(res, sub.slice('/canje-s/'.length), headers);
+      if (sub.startsWith('/canje-s/')) return canjeAsset(req, res, sub.slice('/canje-s/'.length), headers);
       if (sub.startsWith('/canje-api/')) return canjeApi(req, res, sub.slice('/canje-api/'.length), { preview: true });
       if (sub.startsWith('/claim-photo/')) {
         const name = sub.slice('/claim-photo/'.length);
