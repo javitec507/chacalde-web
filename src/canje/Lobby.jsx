@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { isMuted, onMute, setMuted, sfx, unlock } from './sound.js';
 
 const EASE = [0.22, 1, 0.36, 1];
+const CERT_IMG = '/img/lobby-certificado.jpg';
 
 const preload = (src) =>
   new Promise((ok) => {
@@ -46,7 +47,7 @@ function Intro({ assets, onEnter }) {
     onEnter();
   };
   useEffect(() => {
-    const list = ['/img/logo-white.png', `${assets}/hero-front.jpg`, `${assets}/hero-back.jpg`, '/og-v4.jpg'];
+    const list = ['/img/logo-white.png', `${assets}/hero-front.jpg`, `${assets}/hero-back.jpg`, CERT_IMG];
     let n = 0;
     let alive = true;
     const start = Date.now();
@@ -87,22 +88,27 @@ function Intro({ assets, onEnter }) {
   );
 }
 
-function Tile({ href, main = false, label, title, sub, cta, children, i, onGo }) {
+function Tile({ href, on, accent, label, title, sub, cta, children, i, onPick, onGo }) {
   const reduce = useReducedMotion();
+  const wasOn = useRef(null); // chosen when the finger/mouse went down (the carousel may move before the click)
   return (
     <motion.a
       href={href}
-      className={`lb-tile${main ? ' main' : ''}`}
-      initial={reduce ? false : { opacity: 0, y: 28, scale: 0.96 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
+      className={`lb-tile${on ? ' on' : ''}`}
+      style={{ '--acc': accent }}
+      aria-current={on ? 'true' : undefined}
+      initial={reduce ? false : { opacity: 0, y: 28 }}
+      animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.15 + i * 0.12, type: 'spring', stiffness: 150, damping: 18 }}
-      whileHover={reduce ? undefined : { y: -4 }}
       whileTap={{ scale: 0.98 }}
-      onPointerEnter={() => sfx('tick')}
-      onFocus={() => sfx('tick')}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && onPick(i, 'hover')}
+      onPointerDown={() => (wasOn.current = on)}
+      onFocus={(e) => e.currentTarget.matches(':focus-visible') && onPick(i, 'focus')}
       onClick={(e) => {
         e.preventDefault();
-        onGo(href);
+        const was = wasOn.current ?? on;
+        wasOn.current = null;
+        onGo(i, href, was);
       }}
     >
       <div className="lb-thumb">{children}</div>
@@ -120,6 +126,20 @@ function Tile({ href, main = false, label, title, sub, cta, children, i, onGo })
   );
 }
 
+// Wide screens: the cards sit side by side and the chosen one grows (mouse over = chosen).
+// Phones: a carousel; the card in the middle is the chosen one.
+const WIDE = '(min-width: 900px)';
+function useWide() {
+  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
+  useEffect(() => {
+    const m = matchMedia(WIDE);
+    const f = () => setWide(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return wide;
+}
+
 // The loading screen shows once per tab: coming back to the lobby goes straight to the choices.
 const SEEN = 'chx_lobby';
 const seen = () => {
@@ -133,7 +153,54 @@ const seen = () => {
 export default function Lobby({ cfg }) {
   const [intro, setIntro] = useState(() => !seen());
   const [leaving, setLeaving] = useState('');
+  const [active, setActive] = useState(0);
+  const wide = useWide();
+  const grid = useRef(null);
   const timer = useRef(0);
+  const reduce = useReducedMotion();
+  const now = useRef(0);
+  const pick = (i) => {
+    if (now.current === i) return;
+    now.current = i;
+    sfx('tick');
+    setActive(i);
+  };
+  // phones: bring a card to the middle of the carousel
+  const center = (i) => {
+    const g = grid.current;
+    const t = g && g.querySelectorAll('.lb-tile')[i];
+    if (!t) return;
+    g.scrollTo({ left: t.offsetLeft - (g.clientWidth - t.offsetWidth) / 2, behavior: reduce ? 'auto' : 'smooth' });
+  };
+  // phones: whichever card is nearest the middle is the chosen one
+  const raf = useRef(0);
+  const onScroll = () => {
+    if (wide) return;
+    cancelAnimationFrame(raf.current);
+    raf.current = requestAnimationFrame(() => {
+      const g = grid.current;
+      if (!g) return;
+      const mid = g.scrollLeft + g.clientWidth / 2;
+      let best = 0;
+      let dist = Infinity;
+      g.querySelectorAll('.lb-tile').forEach((t, i) => {
+        const d = Math.abs(t.offsetLeft + t.offsetWidth / 2 - mid);
+        if (d < dist) {
+          dist = d;
+          best = i;
+        }
+      });
+      pick(best);
+    });
+  };
+  const choose = (i, how) => {
+    if (wide) return pick(i);
+    if (how === 'focus') center(i);
+  };
+  const tap = (i, href, was) => {
+    if (!wide && !was) return center(i); // a side card: first bring it to the middle
+    go(href);
+  };
   const go = (href) => {
     if (leaving) return;
     sfx('tap');
@@ -176,18 +243,22 @@ export default function Lobby({ cfg }) {
               <p className="lbl">Bienvenido a Chacalde</p>
               <h1 className="display h1">¿Qué vienes a hacer?</h1>
             </motion.div>
-            <div className="lb-grid">
-              <Tile href="/canje" main i={0} label="Nuevo" title="Canjear mi tarjeta" sub="Mystery Pack · Redemption Card" cta="Canjear" onGo={go}>
+            <div className="lb-grid" ref={grid} onScroll={onScroll} onPointerLeave={(e) => wide && e.pointerType === 'mouse' && pick(0)}>
+              <Tile href="/canje" on={active === 0} accent="#4fc3ff" i={0} label="Nuevo" title="Canjear mi tarjeta" sub="Mystery Pack · Redemption Card" cta="Canjear" onPick={choose} onGo={tap}>
                 <div className="lb-mp">
                   <div className="lb-mp-rays" aria-hidden="true" />
                   <img className="lb-card back" src={`${cfg.assets}/hero-back.jpg`} alt="" draggable="false" />
                   <img className="lb-card front" src={`${cfg.assets}/hero-front.jpg`} alt="Redemption Card del Mystery Pack" draggable="false" />
                 </div>
               </Tile>
-              <Tile href="/certificado" i={1} title="Certificado de No Incapacidad" sub="Disque Consultorios Chacalde" cta="Entrar" onGo={go}>
-                <img className="lb-cert-bg" src="/og-v4.jpg" alt="" draggable="false" />
-                <img className="lb-cert" src="/og-v4.jpg" alt="Certificado de No Incapacidad" draggable="false" />
+              <Tile href="/certificado" on={active === 1} accent="#ffffff" i={1} title="Certificado de No Incapacidad" sub="Disque Consultorios Chacalde" cta="Entrar" onPick={choose} onGo={tap}>
+                <img className="lb-cert" src={CERT_IMG} alt="Certificado de No Incapacidad" draggable="false" />
               </Tile>
+            </div>
+            <div className="lb-dots" role="tablist" aria-label="Opciones">
+              {['Canjear mi tarjeta', 'Certificado de No Incapacidad'].map((t, i) => (
+                <button key={t} type="button" role="tab" aria-selected={active === i} aria-label={t} className={active === i ? 'on' : ''} onClick={() => center(i)} />
+              ))}
             </div>
           </>
         ) : null}
