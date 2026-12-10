@@ -120,19 +120,50 @@ function Tile({ href, main = false, label, title, sub, cta, children, i, onGo })
   );
 }
 
+// The loading screen shows once per tab: coming back to the lobby goes straight to the choices.
+const SEEN = 'chx_lobby';
+const seen = () => {
+  try {
+    return sessionStorage.getItem(SEEN) === '1';
+  } catch {
+    return false;
+  }
+};
+
 export default function Lobby({ cfg }) {
-  const [intro, setIntro] = useState(true);
+  const [intro, setIntro] = useState(() => !seen());
   const [leaving, setLeaving] = useState('');
+  const timer = useRef(0);
   const go = (href) => {
     if (leaving) return;
     sfx('tap');
     sfx('whoosh', { delay: 0.08 });
     setLeaving(href);
-    setTimeout(() => (location.href = href), 420);
+    timer.current = setTimeout(() => (location.href = href), 420);
   };
+  const entered = () => {
+    try {
+      sessionStorage.setItem(SEEN, '1');
+    } catch {
+      /* private mode: the intro just shows again */
+    }
+    setIntro(false);
+  };
+  // Back button: the browser may restore this page exactly as it was left (faded out = black).
+  // Bring the choices back.
+  useEffect(() => {
+    const back = (e) => {
+      if (!e.persisted) return;
+      clearTimeout(timer.current);
+      setLeaving('');
+      setIntro(false);
+    };
+    window.addEventListener('pageshow', back);
+    return () => window.removeEventListener('pageshow', back);
+  }, []);
   return (
     <div className="app lb">
-      <AnimatePresence>{intro ? <Intro key="in" assets={cfg.assets} onEnter={() => setIntro(false)} /> : null}</AnimatePresence>
+      <AnimatePresence>{intro ? <Intro key="in" assets={cfg.assets} onEnter={entered} /> : null}</AnimatePresence>
       <header className="top">
         <img src="/img/logo-white.png" alt="Chacalde" />
         <span>Inicio</span>
