@@ -655,8 +655,24 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
       .join('');
     const ex = S.exports.map((e) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(e.at).toLocaleString('es-PA'))}</td><td>${esc(e.by)}</td><td>${esc(e.variant)}</td><td>${e.count} cartas</td></tr>`).join('');
     return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">A4 tiro y retiro: pliegos A4 horizontales de 8 cartas (4 × 2) con sangrado y marcas de corte; la hoja 2 es el reverso, en espejo para imprimir a doble cara. "Carta por carta": una página por lado, a tamaño final. Textos y QR en vectores. Las imágenes PNG traen una carta por archivo, con su código, y una lista.csv.</p><label class="check" style="margin-top:6px"><input id="img-bleed" type="checkbox"${ui.imgBleed ? ' checked' : ''}> Imágenes con sangrado (${S.settings.card.bleed} mm por lado)</label></div>
-<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn primary" data-act="a4-all"${S.cards.length ? '' : ' disabled'}>A4 tiro y retiro de todas</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
+<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn primary" data-act="a4-all"${S.cards.length ? '' : ' disabled'}>A4 tiro y retiro de todas</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${viewDuplex()}${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
 <section class="card"><h2 class="display">Exportaciones</h2><p class="note">Cada descarga con códigos (PDF, imágenes o lista) queda registrada.</p><div class="tablewrap"><table><tbody>${ex || '<tr><td>Ninguna todavía.</td></tr>'}</tbody></table></div></section>`;
+  }
+
+  // Front/back registration for A4 tiro y retiro on a printer without it (single-sheet feed).
+  function viewDuplex() {
+    const d = S.settings.duplex || { x: 0, y: 0 };
+    const f = (v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(1)}`;
+    return `<section class="card"><h2 class="display" style="font-size:24px">Registro del reverso (A4 tiro y retiro)</h2>
+<p class="note">Para impresoras que no alinean el frente con el reverso, como la Epson L8050 con hoja individual. Este ajuste corre todo el reverso de los pliegos A4 y se mide con la prueba de registro (no lleva códigos).</p>
+<ol class="note" style="margin:8px 0 12px;padding-left:20px;line-height:1.55">
+<li>Descarga la <b>prueba de registro</b> e imprímela igual que los pliegos, en el mismo papel y a <b>tamaño real / 100 %</b>: la página 1 de un lado, volteas la hoja como siempre y la página 2 del otro lado.</li>
+<li>Pon la hoja contra una luz fuerte (lámpara o linterna del celular) mirando el lado del <b>RETIRO</b>. En cada cruz, mira dónde pasa la línea del frente: en la regla horizontal lees <b>X</b> y en la vertical lees <b>Y</b>.</li>
+<li>Escribe esos números aquí y guarda. Si cambian un poco entre cruces, usa el promedio.</li>
+<li>Imprime la prueba otra vez para confirmar: si las líneas pasan por los números rojos, ya está alineado. Los pliegos A4 que descargues después salen con el ajuste.</li>
+</ol>
+<div class="row" style="align-items:flex-end"><div class="f w1"><label>Horizontal X (mm)</label><input id="dx" type="number" step="0.1" min="-15" max="15" inputmode="decimal" value="${d.x}"></div><div class="f w1"><label>Vertical Y (mm)</label><input id="dy" type="number" step="0.1" min="-15" max="15" inputmode="decimal" value="${d.y}"></div><button class="btn" data-act="duplex-save">Guardar ajuste</button><button class="btn primary" data-act="regtest">Prueba de registro (PDF)</button></div>
+<p class="note" style="margin-top:8px">Ajuste actual: <b style="color:#fff">X ${f(d.x)} mm · Y ${f(d.y)} mm</b>. +X corre el reverso a la derecha y +Y hacia abajo, visto desde el reverso. El frente (tiro), con sus marcas de corte, no se mueve.</p></section>`;
   }
 
   async function printVariant(v, onlyCard) {
@@ -701,6 +717,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
     const bytes = await P.buildSheets({
       base: B,
       setup: S.settings.card,
+      duplex: S.settings.duplex,
       jobs,
       title: `${e.name} · ${all ? 'todas las variantes' : list[0].name} · A4 tiro y retiro`,
       label: (slot) => `${e.code} · ${[...new Set(slot.map((j) => j.variant.name.toUpperCase()))].join(' + ')}`,
@@ -1066,6 +1083,16 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         render();
         return act(() => printVariant(v), 'PDF de imprenta listo.');
       }
+      case 'duplex-save': {
+        const v = (id) => String(($(id) || {}).value || '0').replace(',', '.');
+        return act(() => api('settings', { duplex: { x: v('#dx'), y: v('#dy') } }), 'Ajuste del reverso guardado. Los próximos pliegos A4 salen con él.');
+      }
+      case 'regtest':
+        return act(async () => {
+          const bytes = await P.buildRegTest({ base: B, duplex: S.settings.duplex });
+          const d = S.settings.duplex || { x: 0, y: 0 };
+          download(bytes, `${S.settings.edition.code}_prueba-registro_X${d.x}_Y${d.y}.pdf`, 'application/pdf');
+        }, 'Prueba de registro lista.');
       case 'a4':
       case 'a4-all': {
         const list = a === 'a4' ? [S.variants[id]] : variants();

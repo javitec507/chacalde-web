@@ -296,7 +296,12 @@
    * front page then back page (tiro y retiro). The back mirrors the columns so each back lands behind
    * its front when the sheet is printed both sides. jobs: [{ card ctx, design }], 8 per sheet.
    */
-  async function buildSheets({ base, setup, jobs, title, label, onProgress = () => {} }) {
+  // A4 tiro y retiro: 4 x 2 cards; the back page is mirrored (columns swap) for a sheet flipped left-right.
+  // duplex {x, y}: mm the whole back page moves, as seen from the back (+ = right / down), for printers
+  // with no front/back registration (single-sheet feed). Measured with buildRegTest.
+  async function buildSheets({ base, setup, jobs, title, label, duplex, onProgress = () => {} }) {
+    const dx = Number(duplex && duplex.x) || 0;
+    const dy = Number(duplex && duplex.y) || 0;
     const { rgb } = window.PDFLib;
     const ctx = await newDoc(base);
     ctx.doc.setTitle(title);
@@ -316,19 +321,19 @@
     const Y = (mm) => (PH - mm) * MM;
     const per = COLS * ROWS;
     const sheets = Math.ceil(jobs.length / per);
-    const marks = (page) => {
+    const marks = (page, ox = 0, oy = 0) => {
       const k = rgb(0, 0, 0);
       const t = 0.3;
       const gap = 0.6;
       for (let c = 0; c < COLS; c += 1)
-        for (const x of [gx + c * cw + setup.bleed, gx + c * cw + setup.bleed + setup.trimW]) {
-          page.drawLine({ start: { x: X(x), y: Y(0) }, end: { x: X(x), y: Y(gy - gap) }, thickness: t, color: k });
-          page.drawLine({ start: { x: X(x), y: Y(gy + ROWS * ch + gap) }, end: { x: X(x), y: Y(PH) }, thickness: t, color: k });
+        for (const x of [ox + gx + c * cw + setup.bleed, ox + gx + c * cw + setup.bleed + setup.trimW]) {
+          page.drawLine({ start: { x: X(x), y: Y(0) }, end: { x: X(x), y: Y(oy + gy - gap) }, thickness: t, color: k });
+          page.drawLine({ start: { x: X(x), y: Y(oy + gy + ROWS * ch + gap) }, end: { x: X(x), y: Y(PH) }, thickness: t, color: k });
         }
       for (let r = 0; r < ROWS; r += 1)
-        for (const y of [gy + r * ch + setup.bleed, gy + r * ch + setup.bleed + setup.trimH]) {
-          page.drawLine({ start: { x: X(0), y: Y(y) }, end: { x: X(gx - gap), y: Y(y) }, thickness: t, color: k });
-          page.drawLine({ start: { x: X(gx + COLS * cw + gap), y: Y(y) }, end: { x: X(PW), y: Y(y) }, thickness: t, color: k });
+        for (const y of [oy + gy + r * ch + setup.bleed, oy + gy + r * ch + setup.bleed + setup.trimH]) {
+          page.drawLine({ start: { x: X(0), y: Y(y) }, end: { x: X(ox + gx - gap), y: Y(y) }, thickness: t, color: k });
+          page.drawLine({ start: { x: X(ox + gx + COLS * cw + gap), y: Y(y) }, end: { x: X(PW), y: Y(y) }, thickness: t, color: k });
         }
     };
     // Full-length cut guides, front (tiro) only: every cut line edge to edge, dotted, very thin, 20 % black.
@@ -339,7 +344,9 @@
       for (let r = 0; r < ROWS; r += 1)
         for (const y of [gy + r * ch + setup.bleed, gy + r * ch + setup.bleed + setup.trimH]) page.drawLine({ start: { x: X(0), y: Y(y) }, end: { x: X(PW), y: Y(y) }, ...o });
     };
-    const tag = (page, sheet, side, slot) => page.drawText(`${typeof label === 'function' ? label(slot) : label} · pliego ${sheet}/${sheets} · ${side}`, { x: X(gx), y: Y(PH - 2.2), size: 5, font: helv, color: rgb(0, 0, 0) });
+    const fmt = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+    const adj = dx || dy ? ` · reverso X ${fmt(dx)} Y ${fmt(dy)} mm` : '';
+    const tag = (page, sheet, side, slot, ox = 0) => page.drawText(`${typeof label === 'function' ? label(slot) : label} · pliego ${sheet}/${sheets} · ${side}${side === 'RETIRO' ? adj : ''}`, { x: X(gx + Math.max(0, ox)), y: Y(PH - 2.2), size: 5, font: helv, color: rgb(0, 0, 0) });
     let done = 0;
     for (let sh = 0; sh < sheets; sh += 1) {
       const slot = jobs.slice(sh * per, sh * per + per);
@@ -359,13 +366,106 @@
         const r = Math.floor(i / COLS);
         const c = COLS - 1 - (i % COLS);
         const side = slot[i].design.sides.back;
-        if (side && (side.file || side.fields.length)) await drawCardAt(ctx, base, setup, side, slot[i].card, back, PH, gx + c * cw, gy + r * ch);
+        if (side && (side.file || side.fields.length)) await drawCardAt(ctx, base, setup, side, slot[i].card, back, PH, dx + gx + c * cw, dy + gy + r * ch);
         done += 0.5;
         onProgress(done / jobs.length);
       }
-      marks(back);
-      tag(back, sh + 1, 'RETIRO', slot);
+      marks(back, dx, dy);
+      tag(back, sh + 1, 'RETIRO', slot, dx);
     }
+    return ctx.doc.save();
+  }
+
+  /**
+   * Registration test for A4 tiro y retiro (2 pages, no codes). Front (tiro): thick crosses at 5 points
+   * and a 100 mm bar. Back (retiro): at the mirrored points, millimetre rulers that move with the
+   * current back adjustment. Held against a light and seen from the back, the number where the front's
+   * line falls on each ruler is the new adjustment to type in the panel (X horizontal, Y vertical).
+   */
+  async function buildRegTest({ base, duplex }) {
+    const { rgb } = window.PDFLib;
+    const ctx = await newDoc(base);
+    ctx.doc.setTitle('Prueba de registro · A4 tiro y retiro');
+    ctx.doc.setCreator('chacalde.com · Mystery Pack');
+    ctx.doc.setProducer('chacalde.com');
+    const bold = ctx.fonts.atkinson;
+    const reg = ctx.fonts['atkinson-regular'] || bold;
+    const head = ctx.fonts.montserrat || bold;
+    const PW = 297;
+    const PH = 210;
+    const X = (mm) => mm * MM;
+    const Y = (mm) => (PH - mm) * MM;
+    const k = rgb(0, 0, 0);
+    const grey = rgb(0.45, 0.45, 0.45);
+    const red = rgb(0.85, 0.1, 0.15);
+    const cx = Number(duplex && duplex.x) || 0;
+    const cy = Number(duplex && duplex.y) || 0;
+    const num = (v) => {
+      const r = Math.round(v * 10) / 10;
+      const t = Number.isInteger(r) ? String(Math.abs(r)) : Math.abs(r).toFixed(1);
+      return r > 0 ? `+${t}` : r < 0 ? `-${t}` : '0';
+    };
+    const line = (page, x1, y1, x2, y2, t, color = k) => page.drawLine({ start: { x: X(x1), y: Y(y1) }, end: { x: X(x2), y: Y(y2) }, thickness: t, color });
+    const text = (page, s, x, y, size, font = reg, color = k, align = 'left') => {
+      const w = font.widthOfTextAtSize(s, size) / MM;
+      const x0 = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+      page.drawText(s, { x: X(x0), y: Y(y), size, font, color });
+    };
+    const POINTS = [
+      [148.5, 105],
+      [45, 54],
+      [252, 54],
+      [45, 156],
+      [252, 156]
+    ];
+    const ARM = 22; // half length of the front lines, mm
+    const R = 10; // ruler half span, mm
+    const OFF = 11; // ruler distance from the point, mm
+
+    // ---- front (tiro)
+    const front = ctx.doc.addPage([X(PW), X(PH)]);
+    POINTS.forEach(([x, y], i) => {
+      line(front, x - ARM, y, x + ARM, y, 1.6);
+      line(front, x, y - ARM, x, y + ARM, 1.6);
+      front.drawCircle({ x: X(x), y: Y(y), size: X(3), borderColor: k, borderWidth: 0.6 });
+      text(front, String(i + 1), x - 6, y - 3, 9, head);
+    });
+    text(front, 'PRUEBA DE REGISTRO · TIRO (FRENTE)', 148.5, 14, 13, head, k, 'center');
+    text(front, '1. Imprime esta cara primero, en el mismo papel y bandeja que las cartas, a "Tamaño real / 100 %".', 148.5, 21, 8, reg, k, 'center');
+    text(front, '2. Voltea la hoja igual que con los pliegos y imprime la página 2 (RETIRO) del otro lado.', 148.5, 25.5, 8, reg, k, 'center');
+    // 100 mm bar: checks the printer did not scale the page
+    const bx = 98.5;
+    const by = 196;
+    line(front, bx, by, bx + 100, by, 0.8);
+    for (let m = 0; m <= 100; m += 10) line(front, bx + m, by - (m % 50 === 0 ? 2.5 : 1.5), bx + m, by, 0.5);
+    text(front, 'Esta barra debe medir 100 mm exactos. Si no, la impresora escaló la página: imprime a "Tamaño real / 100 %".', 148.5, 201, 7, reg, grey, 'center');
+
+    // ---- back (retiro): rulers at the mirrored points, moved by the current adjustment
+    const back = ctx.doc.addPage([X(PW), X(PH)]);
+    const tick = (t) => (Math.abs(t % 2) < 1e-6 ? 3.2 : Math.abs(t % 1) < 1e-6 ? 2.1 : 1.1); // long = labelled (2 mm), mid = 1 mm, short = 0.5 mm
+    POINTS.forEach(([fx, fy], i) => {
+      const x = PW - fx + cx;
+      const y = fy + cy;
+      // horizontal ruler (X), below the point
+      const ry = y + OFF;
+      line(back, x - R - 0.5, ry, x + R + 0.5, ry, 0.35);
+      for (let t = -R; t <= R + 1e-6; t += 0.5) line(back, x + t, ry, x + t, ry + tick(t), t === 0 ? 0.6 : 0.3, t === 0 ? red : k);
+      // labels every 2 mm, in two staggered rows so they never touch
+      for (let t = -R; t <= R + 1e-6; t += 2) text(back, num(cx + t), x + t, ry + (Math.abs(t % 4) < 1e-6 ? 6.2 : 8.6), 5, head, t === 0 ? red : k, 'center');
+      text(back, 'X', x - R - 2.5, ry + 2.6, 9, head, k, 'right');
+      // vertical ruler (Y), right of the point
+      const rx = x + OFF;
+      line(back, rx, y - R - 0.5, rx, y + R + 0.5, 0.35);
+      for (let t = -R; t <= R + 1e-6; t += 0.5) line(back, rx, y + t, rx + tick(t), y + t, t === 0 ? 0.6 : 0.3, t === 0 ? red : k);
+      for (let t = -R; t <= R + 1e-6; t += 2) text(back, num(cy + t), rx + 4.2, y + t + 0.85, 5, head, t === 0 ? red : k);
+      text(back, 'Y', rx, y - R - 2.6, 9, head, k, 'center');
+      text(back, String(i + 1), x - 6, y - 3, 9, head, grey);
+      back.drawCircle({ x: X(x), y: Y(y), size: X(1), borderColor: red, borderWidth: 0.4 });
+    });
+    text(back, 'PRUEBA DE REGISTRO · RETIRO (REVERSO)', 148.5, 14, 13, head, k, 'center');
+    text(back, 'Pon la hoja contra una luz fuerte mirando ESTE lado. En cada cruz, lee el número donde la línea del frente cruza cada regla:', 148.5, 21, 8, reg, k, 'center');
+    text(back, 'regla horizontal = X, regla vertical = Y. Escríbelos en el panel: Imprenta > Registro del reverso (si varían, usa el promedio).', 148.5, 25.5, 8, reg, k, 'center');
+    text(back, `Ajuste con el que se imprimió: X ${num(cx)} mm · Y ${num(cy)} mm. Si las líneas caen en los números rojos, ya está alineado.`, 148.5, 201, 7, reg, grey, 'center');
     return ctx.doc.save();
   }
 
@@ -503,5 +603,5 @@
     return ctx.doc.save();
   }
 
-  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, buildSheets, renderSide, pad };
+  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, buildSheets, buildRegTest, renderSide, pad };
 })();

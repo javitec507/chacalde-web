@@ -49,7 +49,10 @@ export class MysteryPack {
         photoCheck: true,
         delivery: ['Retiro en persona'],
         // Pickup only. What people see before and after claiming (and in the emails).
-        pickup: { place: '', hours: '', from: '', note: '' }
+        pickup: { place: '', hours: '', from: '', note: '' },
+        // A4 tiro y retiro on a printer with no front/back registration (single-sheet feed):
+        // millimetres the whole back page (retiro) moves, as seen from the back. + = right / down.
+        duplex: { x: 0, y: 0 }
       },
       designs: {},
       variants: {},
@@ -66,6 +69,7 @@ export class MysteryPack {
       this.data.seq ||= 0;
       this.data.settings.delivery = ['Retiro en persona'];
       this.data.settings.pickup = { place: '', hours: '', from: '', note: '', ...(this.data.settings.pickup || {}) };
+      this.data.settings.duplex = { x: 0, y: 0, ...(this.data.settings.duplex || {}) };
     } catch (e) {
       if (e.code !== 'ENOENT') console.error(`mp: no se pudo leer ${this.file}: ${e.message}`);
     }
@@ -244,6 +248,16 @@ export class MysteryPack {
         from: /^\d{4}-\d{2}-\d{2}$/.test(p.from || '') ? p.from : '',
         note: str(p.note, 240)
       };
+    }
+    if (input.duplex && typeof input.duplex === 'object') {
+      const mm = (v) => Math.round(clamp(num(String(v ?? '').replace(',', '.'), 0), -15, 15) * 10) / 10;
+      const was = s.duplex || { x: 0, y: 0 };
+      s.duplex = { x: mm(input.duplex.x), y: mm(input.duplex.y) };
+      if (s.duplex.x !== was.x || s.duplex.y !== was.y) {
+        this.log(by, `Ajuste del reverso A4: X ${s.duplex.x} mm, Y ${s.duplex.y} mm`);
+        this.save();
+        return;
+      }
     }
     this.log(by, 'Ajustes de la edición');
     this.save();
