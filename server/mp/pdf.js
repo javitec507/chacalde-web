@@ -3,8 +3,8 @@
 (function () {
   const MM = 72 / 25.4; // pt per mm
   const PT_MM = 25.4 / 72; // mm per pt
-  const FONT_FILES = { archivo: 'archivo-display.ttf', atkinson: 'atkinson-700.ttf', 'atkinson-regular': 'atkinson-400.ttf', doto: 'doto-900.ttf' };
-  const CSS_FONTS = { archivo: 'MPArchivo', atkinson: 'MPAtkinson', 'atkinson-regular': 'MPAtkinsonR', doto: 'MPDoto' };
+  const FONT_FILES = { archivo: 'archivo-display.ttf', atkinson: 'atkinson-700.ttf', 'atkinson-regular': 'atkinson-400.ttf', doto: 'doto-900.ttf', montserrat: 'montserrat-800.ttf', 'montserrat-italic': 'montserrat-800i.ttf' };
+  const CSS_FONTS = { archivo: 'MPArchivo', atkinson: 'MPAtkinson', 'atkinson-regular': 'MPAtkinsonR', doto: 'MPDoto', montserrat: 'MPMont', 'montserrat-italic': 'MPMontI' };
   const LABELS = { name: 'Nombre', variant: 'Variante', number: 'Numeración', code: 'Código', qr: 'QR', edition: 'Edición', expires: 'Vence', text: 'Texto' };
   // 2028-12-31 -> 31/12/2028 (what the card prints after "Válido hasta el")
   const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('/') : '');
@@ -172,6 +172,78 @@
     return page;
   }
 
+  // ---------- PNG: one side of one card as a picture (same rules as the PDF) ----------
+  const bitmaps = new Map();
+  function bitmap(base, file) {
+    if (!bitmaps.has(file)) bitmaps.set(file, fetchBytes(`${base}/file/${file}`).then((b) => createImageBitmap(new Blob([b]))));
+    return bitmaps.get(file);
+  }
+
+  /** PNG blob of one side. dpi: pixels per inch. bleed: include the bleed around the trim. */
+  async function renderSide({ base, setup, side, card, dpi = 450, bleed = false }) {
+    const k = dpi / 25.4;
+    const pad = bleed ? setup.bleed : 0;
+    const cv = document.createElement('canvas');
+    cv.width = Math.round((setup.trimW + 2 * pad) * k);
+    cv.height = Math.round((setup.trimH + 2 * pad) * k);
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, cv.width, cv.height);
+    if (side.file) {
+      const img = await bitmap(base, side.file);
+      const bw = (setup.trimW + 2 * setup.bleed) * k;
+      const bh = (setup.trimH + 2 * setup.bleed) * k;
+      const s = Math.max(bw / img.width, bh / img.height);
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (pad - setup.bleed) * k + (bw - img.width * s) / 2, (pad - setup.bleed) * k + (bh - img.height * s) / 2, img.width * s, img.height * s);
+    }
+    for (const f of side.fields) {
+      const text = fieldText(f, card);
+      if (!text) continue;
+      if (f.key === 'qr') {
+        const m = qrMatrix(text);
+        const size = Math.min(f.w, f.h);
+        const quiet = 2;
+        const mod = size / (m.length + 2 * quiet);
+        const x0 = pad + f.x + (f.w - size) / 2;
+        const y0 = pad + f.y + (f.h - size) / 2;
+        g.fillStyle = isLight(f.color) ? '#000000' : '#ffffff';
+        g.fillRect(x0 * k, y0 * k, size * k, size * k);
+        g.fillStyle = f.color;
+        for (let r = 0; r < m.length; r += 1) {
+          for (let c = 0; c < m.length; c += 1) if (m[r][c]) g.fillRect((x0 + (c + quiet) * mod) * k, (y0 + (r + quiet) * mod) * k, mod * k + 0.5, mod * k + 0.5);
+        }
+        continue;
+      }
+      const { size } = fitSize(f, text, measureCss(f.font));
+      const px = size * PT_MM * k;
+      g.font = `${f.font === 'atkinson' ? '700 ' : ''}${px}px ${CSS_FONTS[f.font] || CSS_FONTS.atkinson}`;
+      if ('fontKerning' in g) g.fontKerning = 'none'; // the PDF does not kern either
+      if ('letterSpacing' in g) g.letterSpacing = '0px';
+      const tr = f.tracking * px;
+      const tw = g.measureText(text).width + Math.max(0, text.length - 1) * tr;
+      let x = (pad + f.x) * k;
+      if (f.align === 'center') x += (f.w * k - tw) / 2;
+      else if (f.align === 'right') x += f.w * k - tw;
+      const y = (pad + f.y + f.h / 2) * k + CAP * px;
+      g.fillStyle = f.color;
+      g.textAlign = 'left';
+      g.textBaseline = 'alphabetic';
+      if (!tr) g.fillText(text, x, y);
+      else if ('letterSpacing' in g) {
+        g.letterSpacing = `${tr}px`;
+        g.fillText(text, x, y);
+        g.letterSpacing = '0px';
+      } else {
+        for (const ch of text) {
+          g.fillText(ch, x, y);
+          x += g.measureText(ch).width + tr;
+        }
+      }
+    }
+    return new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('No se pudo crear la imagen.'))), 'image/png'));
+  }
+
   /**
    * Print file: for each card, front page then back page (tiro y retiro). jobs: [{ card ctx, design }]
    */
@@ -306,5 +378,5 @@
     return ctx.doc.save();
   }
 
-  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, pad };
+  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, renderSide, pad };
 })();

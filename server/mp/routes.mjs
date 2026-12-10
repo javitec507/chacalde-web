@@ -17,6 +17,8 @@ const STATIC = {
   'atkinson-700.ttf': ['fonts/atkinson-700.ttf', 'font/ttf'],
   'atkinson-400.ttf': ['fonts/atkinson-400.ttf', 'font/ttf'],
   'doto-900.ttf': ['fonts/doto-900.ttf', 'font/ttf'],
+  'montserrat-800.ttf': ['fonts/montserrat-800.ttf', 'font/ttf'],
+  'montserrat-800i.ttf': ['fonts/montserrat-800i.ttf', 'font/ttf'],
   // the claim page: React build (vite.canje.config.js) + the landing's card art
   'canje.js': ['build/canje.js', 'text/javascript; charset=utf-8'],
   'canje.css': ['build/canje.css', 'text/css; charset=utf-8'],
@@ -24,7 +26,7 @@ const STATIC = {
   'hero-back.jpg': ['canje-assets/hero-back.jpg', 'image/jpeg'],
   'sfx.mp3': ['canje-assets/sfx.mp3', 'audio/mpeg']
 };
-const PUBLIC_ASSETS = new Set(['canje.js', 'canje.css', 'hero-front.jpg', 'hero-back.jpg', 'sfx.mp3', 'archivo-display.ttf', 'atkinson-700.ttf', 'atkinson-400.ttf', 'doto-900.ttf']);
+const PUBLIC_ASSETS = new Set(['canje.js', 'canje.css', 'hero-front.jpg', 'hero-back.jpg', 'sfx.mp3', 'archivo-display.ttf', 'atkinson-700.ttf', 'atkinson-400.ttf', 'doto-900.ttf', 'montserrat-800.ttf', 'montserrat-800i.ttf']);
 const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
 const FILE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
 
@@ -298,10 +300,17 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
           }
           case 'codes': {
             const b = await body(req);
-            return json(res, 200, { codes: mp.exportCodes(b.variantId, by, b.purpose === 'print' ? 'print' : 'preview') });
+            return json(res, 200, { codes: mp.exportCodes(b.variantId, by, ['print', 'images'].includes(b.purpose) ? b.purpose : 'preview') });
           }
-          case 'codes-all':
-            return json(res, 200, { codes: mp.exportAllCodes(by) });
+          case 'codes-all': {
+            const b = await body(req);
+            return json(res, 200, { codes: mp.exportAllCodes(by, b.purpose === 'images' ? 'images' : 'list') });
+          }
+          case 'codes-regen': {
+            if (!me.owner) throw new Error('Solo el dueño puede regenerar los códigos.');
+            const n = mp.regenerateCodes(by);
+            return json(res, 200, { ...mp.view(), regenerated: n });
+          }
           default:
             return send(res, 404, 'Not Found', headers);
         }

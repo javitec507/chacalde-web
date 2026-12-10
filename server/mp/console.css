@@ -6,6 +6,8 @@
 @font-face{font-family:MPAtkinson;src:url(atkinson-700.ttf) format('truetype');font-weight:700}
 @font-face{font-family:MPAtkinsonR;src:url(atkinson-400.ttf) format('truetype')}
 @font-face{font-family:MPDoto;src:url(doto-900.ttf) format('truetype')}
+@font-face{font-family:MPMont;src:url(montserrat-800.ttf) format('truetype')}
+@font-face{font-family:MPMontI;src:url(montserrat-800i.ttf) format('truetype')}
 :root{--ink:#0a0a0a;--ink-2:#141414;--ink-3:#1b1b1b;--line:#262626;--line-2:#363636;--muted:#a3a3a3;--dim:#6b6b6b;--ok:#7ee08a;--warn:#ffc65c;--bad:#ff6b6b;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--ink);color:#fff;font:15px/1.45 Atkinson,system-ui,sans-serif;-webkit-font-smoothing:antialiased}

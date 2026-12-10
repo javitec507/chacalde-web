@@ -5,7 +5,7 @@
   const B = CFG.base;
   const P = window.MPPDF;
   const EFFECTS = { holo: 'Holo (arcoíris)', reverse: 'Reverse holo', refractor: 'Refractor (prisma)', super: 'Super refractor (oro)', oneofone: '1 de 1 (negro y oro)', none: 'Sin brillo' };
-  const FONTS = { archivo: 'Archivo display', atkinson: 'Atkinson negrita', 'atkinson-regular': 'Atkinson regular', doto: 'Doto (LED)' };
+  const FONTS = { archivo: 'Archivo display', atkinson: 'Atkinson negrita', 'atkinson-regular': 'Atkinson regular', doto: 'Doto (LED)', montserrat: 'Montserrat ExtraBold', 'montserrat-italic': 'Montserrat ExtraBold itálica' };
   const PROTECTORS = ['One-Touch magnético 35pt', 'One-Touch magnético 55pt', 'Toploader + funda', 'Card saver + funda', 'Funda suave'];
 
   let S = null;
@@ -589,14 +589,14 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         const cs = cardsOf(v.id);
         const ds = [...new Set(cs.map((c) => (designFor(c) || {}).name).filter(Boolean))];
         return `<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div class="row" style="align-items:center"><span class="sw" style="background:${esc(v.color)}"></span><div><h2 class="display" style="font-size:24px">${esc(v.name)} <span class="pill">${esc(v.abbr)}</span></h2><p class="note" style="margin:2px 0 0">${cs.length} cartas · diseño: ${esc(ds.join(', ') || '—')} · ${esc(v.finish || 'acabado sin definir')}</p></div></div>
-<div class="row"><span class="pill ${lv}">${lv === 'ok' ? 'Listo' : lv === 'warn' ? 'Con advertencias' : 'Con errores'}</span><button class="btn sm" data-act="check" data-id="${v.id}">Revisar</button><button class="btn sm" data-act="csv" data-id="${v.id}">Listado CSV</button><button class="btn sm primary" data-act="print" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>PDF tiro y retiro</button></div></div>
+<div class="row"><span class="pill ${lv}">${lv === 'ok' ? 'Listo' : lv === 'warn' ? 'Con advertencias' : 'Con errores'}</span><button class="btn sm" data-act="check" data-id="${v.id}">Revisar</button><button class="btn sm" data-act="csv" data-id="${v.id}">Listado CSV</button><button class="btn sm" data-act="images" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>Imágenes PNG (ZIP)</button><button class="btn sm primary" data-act="print" data-id="${v.id}"${lv === 'bad' ? ' disabled' : ''}>PDF tiro y retiro</button></div></div>
 <ul class="issues">${issues.map(([l, m]) => `<li class="${l}">${l === 'ok' ? '✓' : l === 'warn' ? '▲' : '✕'} ${esc(m)}</li>`).join('')}</ul></section>`;
       })
       .join('');
     const ex = S.exports.map((e) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(e.at).toLocaleString('es-PA'))}</td><td>${esc(e.by)}</td><td>${esc(e.variant)}</td><td>${e.count} cartas</td></tr>`).join('');
-    return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">Un PDF por variante: frente y reverso alternados (tiro y retiro), a tamaño final con sangrado${S.settings.card.marks ? ' y marcas de corte' : ''}. Textos y QR en vectores.</p></div>
-<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
-<section class="card"><h2 class="display">Exportaciones</h2><p class="note">Cada PDF de imprenta queda registrado.</p><div class="tablewrap"><table><tbody>${ex || '<tr><td>Ninguna todavía.</td></tr>'}</tbody></table></div></section>`;
+    return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">Un PDF por variante: frente y reverso alternados (tiro y retiro), a tamaño final con sangrado${S.settings.card.marks ? ' y marcas de corte' : ''}. Textos y QR en vectores. Las imágenes PNG traen una carta por archivo, con su código, y una lista.csv.</p><label class="check" style="margin-top:6px"><input id="img-bleed" type="checkbox"${ui.imgBleed ? ' checked' : ''}> Imágenes con sangrado (${S.settings.card.bleed} mm por lado)</label></div>
+<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
+<section class="card"><h2 class="display">Exportaciones</h2><p class="note">Cada descarga con códigos (PDF, imágenes o lista) queda registrada.</p><div class="tablewrap"><table><tbody>${ex || '<tr><td>Ninguna todavía.</td></tr>'}</tbody></table></div></section>`;
   }
 
   async function printVariant(v, onlyCard) {
@@ -640,6 +640,98 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
       lines.push([`${P.pad(c.n, v.total)}/${v.total}`, v.name, v.abbr, c.name, c.last4, pages, c.location].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(','));
     }
     return `﻿${lines.join('\n')}\n`;
+  }
+
+  // ---------- images: one PNG per card, in a ZIP (stored, no compression: PNG is already compressed) ----------
+  const CRC = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let j = 0; j < 8; j += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(u8) {
+    let c = 0xffffffff;
+    for (let i = 0; i < u8.length; i += 1) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function zip(files) {
+    const enc = new TextEncoder();
+    const d = new Date();
+    const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    const parts = [];
+    const central = [];
+    let off = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name);
+      const crc = crc32(f.data);
+      const size = f.data.length;
+      const h = new DataView(new ArrayBuffer(30));
+      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, size, 4], [22, size, 4], [26, name.length, 2], [28, 0, 2]].forEach(([o, v, n]) => (n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
+      parts.push(h.buffer, name, f.data);
+      const c = new DataView(new ArrayBuffer(46));
+      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, size, 4], [24, size, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, n]) => (n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
+      central.push(c.buffer, name);
+      off += 30 + name.length + size;
+    }
+    const csize = central.reduce((a, b) => a + b.byteLength, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true);
+    e.setUint16(8, files.length, true);
+    e.setUint16(10, files.length, true);
+    e.setUint32(12, csize, true);
+    e.setUint32(16, off, true);
+    return new Blob([...parts, ...central, e.buffer], { type: 'application/zip' });
+  }
+  /** Picture resolution: the art's own (no upscaling), between 300 and 600 dpi. */
+  function dpiFor(side) {
+    if (!side.px || !side.px.w) return 450;
+    const own = Math.min(side.px.w / (bleedW() / 25.4), side.px.h / (bleedH() / 25.4));
+    return Math.round(Math.min(600, Math.max(300, own)));
+  }
+  async function imagesZip(list) {
+    const all = list.length > 1;
+    const bleed = Boolean(ui.imgBleed);
+    const e = S.settings.edition;
+    const st = S.settings.card;
+    const { codes } = all ? await api('codes-all', { purpose: 'images' }) : await api('codes', { variantId: list[0].id, purpose: 'images' });
+    const byId = Object.fromEntries(codes.map((r) => [r.id, r.code]));
+    const cards = list.flatMap((v) => cardsOf(v.id)).filter((c) => designFor(c) && byId[c.id]);
+    if (!cards.length) throw new Error('No hay cartas con diseño.');
+    const enc = new TextEncoder();
+    const q = (x) => `"${String(x).replace(/"/g, '""')}"`;
+    const files = [];
+    const csv = [['archivo', 'carta', 'variante', 'numero', 'codigo'].join(',')];
+    const backs = new Set();
+    const put = async (name, side, ctx) => files.push({ name, data: new Uint8Array(await (await P.renderSide({ base: B, setup: st, side, card: ctx, dpi: dpiFor(side), bleed })).arrayBuffer()) });
+    let i = 0;
+    for (const c of cards) {
+      const v = S.variants[c.variantId];
+      const d = designFor(c);
+      const ctx = ctxFor(c, byId[c.id]);
+      const folder = all ? `${v.abbr}_${slug(v.name)}/` : '';
+      const file = `${folder}${e.code}_${v.abbr}_${slug(c.name || 'carta')}_${P.pad(c.n, v.total)}-${v.total}`;
+      await put(`${file}.png`, d.sides.front, ctx);
+      const back = d.sides.back;
+      if (back && back.fields.length) await put(`${file}_reverso.png`, back, ctx);
+      else if (back && back.file && !backs.has(d.id)) {
+        backs.add(d.id);
+        await put(`reverso${backs.size > 1 ? `_${slug(d.name)}` : ''}.png`, back, ctx);
+      }
+      csv.push([`${file}.png`, c.name, v.name, `${P.pad(c.n, v.total)}/${v.total}`, ctx.code].map(q).join(','));
+      i += 1;
+      ui.busy = `Generando imágenes… ${i} de ${cards.length}`;
+      const n = $('.note[style*="color:#fff"]');
+      if (n) n.textContent = ui.busy;
+    }
+    files.push({ name: 'lista.csv', data: enc.encode(`\ufeff${csv.join('\n')}\n`) });
+    const name = all ? `${e.code}_imagenes_${cards.length}-cartas${bleed ? '_sangrado' : ''}.zip` : `${e.code}_${list[0].abbr}_${slug(list[0].name)}_imagenes${bleed ? '_sangrado' : ''}.zip`;
+    download(zip(files), name, 'application/zip');
+    S = await api('state');
+    ui.busy = '';
   }
 
   // ---------- events ----------
@@ -854,6 +946,17 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         render();
         return act(() => printVariant(v), 'PDF de imprenta listo.');
       }
+      case 'images':
+      case 'images-all': {
+        const list = a === 'images' ? [S.variants[id]] : variants();
+        ui.imgBleed = Boolean(($('#img-bleed') || {}).checked);
+        ui.busy = 'Generando imágenes…';
+        render();
+        return act(
+          () => imagesZip(list).finally(() => (ui.busy = '')),
+          'Imágenes listas. Guárdalas en un lugar seguro: cada una trae su código.'
+        );
+      }
       case 'codes-all':
         return act(async () => {
           const { codes } = await api('codes-all', {});
@@ -894,6 +997,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
   });
   root.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.id === 'img-bleed') ui.imgBleed = el.checked;
     if (el.dataset.edit) el.dispatchEvent(new Event('input', { bubbles: true }));
     if (el.id === 'sample') {
       ui.sample = el.value;

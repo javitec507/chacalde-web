@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt } from 'node:crypto';
 
 export const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // 31 symbols: no 0/O, 1/I/L
-const RAND = 11; // + 1 check symbol = 12, printed as XXXX-XXXX-XXXX (no prefix)
-export const CORE = RAND + 1;
+// 12 symbols, every one random (no prefix, no check digit), printed as XXXX-XXXX-XXXX.
+// 31^12 ≈ 7.9 × 10^17 possible codes.
+export const CORE = 12;
 
 export const FIELD_KEYS = ['name', 'variant', 'number', 'code', 'qr', 'edition', 'expires', 'text'];
-export const FONTS = ['archivo', 'atkinson', 'atkinson-regular', 'doto'];
+export const FONTS = ['archivo', 'atkinson', 'atkinson-regular', 'doto', 'montserrat', 'montserrat-italic'];
 export const STATES = ['off', 'on', 'closed'];
 const CARD_STATUS = ['available', 'claimed', 'approved', 'prepared', 'delivered', 'void'];
 
@@ -20,12 +21,6 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const str = (v, max = 120) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
 
-function checkSymbol(chars) {
-  let sum = 0;
-  for (let i = 0; i < chars.length; i += 1) sum += (ALPHABET.indexOf(chars[i]) + 1) * (i + 2);
-  return ALPHABET[sum % ALPHABET.length];
-}
-
 /** The 12 symbols of anything typed or scanned ("k7q4 9xwd-m3pa" → "K7Q49XWDM3PA"), or null. */
 export const formatCode = (core) => `${core.slice(0, 4)}-${core.slice(4, 8)}-${core.slice(8)}`;
 
@@ -33,7 +28,7 @@ export function coreOf(input) {
   const s = String(input || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
   const core = s.slice(-CORE);
   if (core.length !== CORE || [...core].some((c) => !ALPHABET.includes(c))) return null;
-  return checkSymbol(core.slice(0, RAND)) === core[RAND] ? core : null;
+  return core;
 }
 
 export class MysteryPack {
@@ -130,9 +125,8 @@ export class MysteryPack {
     const taken = new Set(Object.values(this.data.cards).map((c) => c.codeHash));
     if (this.data.test) taken.add(this.data.test.hash);
     for (;;) {
-      let r = '';
-      for (let i = 0; i < RAND; i += 1) r += ALPHABET[randomInt(ALPHABET.length)];
-      const core = r + checkSymbol(r);
+      let core = '';
+      for (let i = 0; i < CORE; i += 1) core += ALPHABET[randomInt(ALPHABET.length)];
       if (!taken.has(this.hash(core))) return core;
     }
   }
@@ -383,27 +377,49 @@ export class MysteryPack {
     return n;
   }
 
+  /** New random codes for every card, only while nothing has left the server (no export, no claim). */
+  regenerateCodes(by) {
+    if (this.data.exports.length) throw new Error('Ya se exportaron códigos: no se pueden regenerar.');
+    const cards = Object.values(this.data.cards);
+    if (cards.some((c) => c.status !== 'available')) throw new Error('Hay cartas canjeadas: no se pueden regenerar los códigos.');
+    for (const c of cards) {
+      delete c.codeHash;
+    }
+    for (const c of cards) {
+      const core = this.newCore();
+      c.codeHash = this.hash(core);
+      c.codeEnc = this.encrypt(core);
+      c.last4 = core.slice(-4);
+      c.updated = now();
+    }
+    this.log(by, `Códigos regenerados (${cards.length}), totalmente aleatorios`);
+    this.save();
+    return cards.length;
+  }
+
   /** Full codes of a variant, for the print files. Every call is logged. */
   exportCodes(variantId, by, purpose) {
     const v = this.data.variants[variantId];
     if (!v) throw new Error('Variante no encontrada.');
     const rows = this.cardsOf(variantId).map((c) => ({ id: c.id, n: c.n, name: c.name, code: this.fullCode(c) }));
-    if (purpose === 'print') {
-      this.data.exports.unshift({ at: now(), by, variantId, variant: v.name, count: rows.length });
+    if (purpose === 'print' || purpose === 'images') {
+      const what = purpose === 'images' ? `${v.name} · imágenes PNG` : v.name;
+      this.data.exports.unshift({ at: now(), by, variantId, variant: what, count: rows.length });
       this.data.exports.length = Math.min(this.data.exports.length, 200);
-      this.log(by, `Exportó a imprenta: ${v.name} (${rows.length})`);
+      this.log(by, `${purpose === 'images' ? 'Descargó imágenes con código' : 'Exportó a imprenta'}: ${v.name} (${rows.length})`);
       this.save();
     }
     return rows;
   }
 
   /** Every code of the edition, one row per redemption card (the master list). Logged. */
-  exportAllCodes(by) {
+  exportAllCodes(by, purpose) {
     const vs = Object.values(this.data.variants).sort((a, b) => (a.created < b.created ? -1 : 1));
     const rows = vs.flatMap((v) => this.cardsOf(v.id).map((c) => ({ id: c.id, variantId: v.id, variant: v.name, abbr: v.abbr, name: c.name, n: c.n, total: v.total, code: this.fullCode(c), status: c.status })));
-    this.data.exports.unshift({ at: now(), by, variantId: null, variant: 'Lista completa de códigos', count: rows.length });
+    const what = purpose === 'images' ? 'Imágenes PNG de todas las cartas' : 'Lista completa de códigos';
+    this.data.exports.unshift({ at: now(), by, variantId: null, variant: what, count: rows.length });
     this.data.exports.length = Math.min(this.data.exports.length, 200);
-    this.log(by, `Descargó la lista completa de códigos (${rows.length})`);
+    this.log(by, `Descargó ${purpose === 'images' ? 'las imágenes con código de todas las cartas' : 'la lista completa de códigos'} (${rows.length})`);
     this.save();
     return rows;
   }
