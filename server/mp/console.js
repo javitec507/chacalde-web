@@ -26,6 +26,7 @@
     const at = (c) => (order.has(c.series) ? order.get(c.series) : 999);
     return S.cards.filter((c) => c.variantId === vid).sort((a, b) => at(a) - at(b) || a.n - b.n);
   };
+  const cardById = (cid) => S.cards.find((x) => x.id === cid) || (S.demos || []).find((x) => x.id === cid) || null;
   const designFor = (card) => S.designs[card.designId] || S.designs[(S.variants[card.variantId] || {}).designId] || S.designs[S.settings.defaultDesign] || null;
   const slug = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
 
@@ -199,7 +200,7 @@
     const fmt = (iso) => new Date(iso).toLocaleString('es-PA', { dateStyle: 'medium', timeStyle: 'short' });
     const items = list
       .map((c) => {
-        const card = S.cards.find((x) => x.id === c.cardId) || {};
+        const card = cardById(c.cardId) || {};
         const v = S.variants[card.variantId] || {};
         const [label, lv] = CLAIM_STATUS[c.status] || [c.status, ''];
         const wn = c.phone ? c.phone.replace(/\D/g, '') : '';
@@ -212,9 +213,9 @@
           delivered: `<button class="btn sm" data-act="slip" data-id="${c.id}">Comprobante PDF</button>`,
           rejected: ''
         }[c.status];
-        return `<section class="card" id="claim-${c.id}"${ui.focusClaim === c.id ? ' style="border-color:#ffe14d"' : ''}><div class="row" style="justify-content:space-between;align-items:flex-start"><div><p class="lbl" style="margin:0">Canje ${esc(c.no)} · ${esc(fmt(c.at))}</p>
+        return `<section class="card" id="claim-${c.id}"${ui.focusClaim === c.id ? ' style="border-color:#ffe14d"' : ''}><div class="row" style="justify-content:space-between;align-items:flex-start"><div><p class="lbl" style="margin:0">Canje ${esc(c.no)} · ${esc(fmt(c.at))}${c.demo ? ' <span class="pill warn">DEMO · marketing</span>' : ''}</p>
 <h2 class="display" style="font-size:24px;margin-top:6px"><span class="sw" style="display:inline-block;width:14px;height:18px;vertical-align:middle;background:${esc(v.color || '#888')}"></span> ${esc(card.name || '—')}</h2>
-<p class="note" style="margin:4px 0 0">${esc(v.name || '')} ${esc(v.abbr || '')} · N° ${card.n ? `${P.pad(card.n, v.total)}/${v.total}` : '—'} · Ubicación: ${esc(card.location || 'sin definir')} · Protector: ${esc(v.protector || '—')}</p></div><span class="pill ${lv}">${label}</span></div>
+<p class="note" style="margin:4px 0 0">${esc(v.name || '')} ${esc(v.abbr || '')} · N° ${card.n != null && v.total ? `${P.pad(card.n, v.total)}/${v.total}` : '—'} · Ubicación: ${esc(card.location || 'sin definir')} · Protector: ${esc(v.protector || '—')}</p></div><span class="pill ${lv}">${label}</span></div>
 <div class="row" style="margin-top:14px;align-items:flex-start;gap:24px"><div style="min-width:240px;flex:1"><p style="margin:0"><b>${esc(c.name)}</b></p><p class="note" style="margin:4px 0 0">${wa ? `<a href="${wa}" target="_blank" rel="noopener">WhatsApp ${esc(c.phone)}</a>` : ''}${c.email ? ` · ${esc(c.email)}${c.emailVerified ? ' <span class="pill ok">verificado</span>' : ''}` : ''}</p><p class="note" style="margin:4px 0 0">Entrega: ${esc(c.delivery)}${c.address ? ` · ${esc(c.address)}` : ''}</p>${c.notes ? `<p class="note" style="margin:4px 0 0">${esc(c.notes)}</p>` : ''}
 <ul class="issues" style="margin-top:10px">${c.history.map((h) => `<li>${esc(fmt(h.at))} · ${esc(h.what)} · ${esc(h.by)}</li>`).join('')}</ul></div>
 <div class="row">${photo(c.photos.front, 'frente')}${c.photos.back ? photo(c.photos.back, 'reverso') : ''}</div></div>
@@ -655,7 +656,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
       .join('');
     const ex = S.exports.map((e) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(e.at).toLocaleString('es-PA'))}</td><td>${esc(e.by)}</td><td>${esc(e.variant)}</td><td>${e.count} cartas</td></tr>`).join('');
     return `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">Imprenta</h2><p class="note">A4 tiro y retiro: pliegos A4 horizontales de 8 cartas (4 × 2) con sangrado y marcas de corte; la hoja 2 es el reverso, en espejo para imprimir a doble cara. "Carta por carta": una página por lado, a tamaño final. Textos y QR en vectores. Las imágenes PNG traen una carta por archivo, con su código, y una lista.csv.</p><label class="check" style="margin-top:6px"><input id="img-bleed" type="checkbox"${ui.imgBleed ? ' checked' : ''}> Imágenes con sangrado (${S.settings.card.bleed} mm por lado)</label></div>
-<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn primary" data-act="a4-all"${S.cards.length ? '' : ' disabled'}>A4 tiro y retiro de todas</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${viewDuplex()}${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
+<div class="row"><button class="btn" data-act="codes-all"${S.cards.length ? '' : ' disabled'}>Lista completa de códigos (CSV)</button><button class="btn" data-act="images-all"${S.cards.length ? '' : ' disabled'}>Imágenes de todas las cartas (ZIP)</button><button class="btn primary" data-act="a4-all"${S.cards.length ? '' : ' disabled'}>A4 tiro y retiro de todas</button><button class="btn" data-act="spec">Ficha técnica (PDF)</button></div></div>${ui.busy ? `<p class="note" style="color:#fff">${esc(ui.busy)}</p>` : ''}</section>${viewDuplex()}${viewDemos()}${rows || '<section class="card"><p class="note">Crea variantes y diseños primero.</p></section>'}
 <section class="card"><h2 class="display">Exportaciones</h2><p class="note">Cada descarga con códigos (PDF, imágenes o lista) queda registrada.</p><div class="tablewrap"><table><tbody>${ex || '<tr><td>Ninguna todavía.</td></tr>'}</tbody></table></div></section>`;
   }
 
@@ -673,6 +674,71 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
 </ol>
 <div class="row" style="align-items:flex-end"><div class="f w1"><label>Horizontal X (mm)</label><input id="dx" type="number" step="0.1" min="-15" max="15" inputmode="decimal" value="${d.x}"></div><div class="f w1"><label>Vertical Y (mm)</label><input id="dy" type="number" step="0.1" min="-15" max="15" inputmode="decimal" value="${d.y}"></div><button class="btn" data-act="duplex-save">Guardar ajuste</button><button class="btn primary" data-act="regtest">Prueba de registro (PDF)</button></div>
 <p class="note" style="margin-top:8px">Ajuste actual: <b style="color:#fff">X ${f(d.x)} mm · Y ${f(d.y)} mm</b>. +X corre el reverso a la derecha y +Y hacia abajo, visto desde el reverso. El frente (tiro), con sus marcas de corte, no se mueve.</p></section>`;
+  }
+
+  // Demo redemption cards for marketing: their own codes, one claim each, then switched off.
+  function viewDemos() {
+    const list = S.demos || [];
+    const vs = variants();
+    const opts = vs.flatMap((v) => (v.names && v.names.length ? v.names : ['']).map((nm) => `<option value="${esc(v.id)}|${esc(nm)}">${esc(v.name)} · ${esc(nm || 'sin nombre')}</option>`)).join('');
+    const claimNo = (d) => (S.claims.find((c) => c.id === d.claimId) || {}).no;
+    const rows = list
+      .map((d) => {
+        const v = S.variants[d.variantId] || {};
+        const used = d.status !== 'available';
+        const [st, lv] = !d.active ? ['Desactivada: el código ya no existe', 'bad'] : used ? [`Usada${claimNo(d) ? ` · canje ${claimNo(d)}` : ''}`, 'warn'] : ['Activa · sin usar', 'ok'];
+        return `<tr><td><span class="sw" style="display:inline-block;width:12px;height:16px;vertical-align:middle;background:${esc(v.color || '#888')}"></span> ${esc(v.name || '—')}</td><td><b>${esc(d.name)}</b></td><td>N° ${v.total ? `${P.pad(d.n, v.total)}/${v.total}` : d.n}</td><td style="font-family:MPMontI,monospace;letter-spacing:.04em;white-space:nowrap">${esc(d.code)}</td><td><span class="pill ${lv}">${esc(st)}</span></td>
+<td style="white-space:nowrap">${d.active ? `<button class="btn sm danger" data-act="demo-set" data-a="off" data-id="${d.id}">Desactivar</button>` : `<button class="btn sm" data-act="demo-set" data-a="on" data-id="${d.id}">Activar</button>`}${used ? `<button class="btn sm" data-act="demo-set" data-a="reset" data-id="${d.id}">Reiniciar</button>` : ''}<button class="btn sm" data-act="demo-set" data-a="delete" data-id="${d.id}">Borrar</button></td></tr>`;
+      })
+      .join('');
+    return `<section class="card"><h2 class="display" style="font-size:24px">Cartas demo (marketing)</h2>
+<p class="note">Redemption Cards reales con su propio código, para grabar contenido. Van aparte de la edición: no cuentan en las variantes, listas, exportaciones ni pliegos normales. Cada código sirve para <b>un canje completo</b> en la página (queda marcado DEMO en Canjes y en Telegram). Cuando el código salga en un video, dale <b>Desactivar</b>: deja de existir para la página. <b>Reiniciar</b> lo deja sin usar para otra toma.</p>
+${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Variante</th><th>Carta</th><th>Número</th><th>Código</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="note" style="color:#fff">Todavía no hay cartas demo.</p>'}
+<div class="row" style="align-items:flex-end;margin-top:6px"><div class="f w3"><label>Variante y carta</label><select id="demo-pick">${opts}</select></div><div class="f w1"><label>Número (N°)</label><input id="demo-n" type="number" min="0" step="1" value="0"></div><button class="btn" data-act="demo-create"${vs.length ? '' : ' disabled'}>Crear carta demo</button></div>
+<p class="note" style="margin-top:6px">El número 0 sale como "N° 00/10": se ve como una carta real sin repetir ninguna de la edición (la Superfractor 1/1 sigue siendo única).</p>
+<div class="row" style="margin-top:10px"><button class="btn" data-act="demo-images"${list.length ? '' : ' disabled'}>Imágenes PNG demo (ZIP)</button><button class="btn primary" data-act="demo-a4"${list.length ? '' : ' disabled'}>A4 tiro y retiro demo</button></div></section>`;
+  }
+
+  async function demoJobs() {
+    const { codes } = await api('demo-codes', {});
+    const byId = Object.fromEntries(codes.map((r) => [r.id, r.code]));
+    const jobs = (S.demos || []).map((d) => ({ card: ctxFor(d, byId[d.id]), design: designFor(d), variant: S.variants[d.variantId] || {}, demo: d })).filter((j) => j.design && byId[j.demo.id]);
+    if (!jobs.length) throw new Error('No hay cartas demo con diseño.');
+    return jobs;
+  }
+
+  async function demoA4() {
+    const jobs = await demoJobs();
+    const e = S.settings.edition;
+    const bytes = await P.buildSheets({ base: B, setup: S.settings.card, duplex: S.settings.duplex, jobs, title: `${e.name} · cartas demo · A4 tiro y retiro`, label: () => `${e.code} · CARTAS DEMO (MARKETING)` });
+    download(bytes, `${e.code}_DEMO_A4_tiro-retiro_${jobs.length}-cartas.pdf`, 'application/pdf');
+  }
+
+  async function demoImages() {
+    const jobs = await demoJobs();
+    const e = S.settings.edition;
+    const st = S.settings.card;
+    const bleed = Boolean(ui.imgBleed);
+    const enc = new TextEncoder();
+    const q = (x) => `"${String(x).replace(/"/g, '""')}"`;
+    const files = [];
+    const csv = [['archivo', 'carta', 'variante', 'numero', 'codigo'].join(',')];
+    const backs = new Set();
+    const put = async (name, side, ctx) => files.push({ name, data: new Uint8Array(await (await P.renderSide({ base: B, setup: st, side, card: ctx, dpi: dpiFor(side), bleed })).arrayBuffer()) });
+    for (const j of jobs) {
+      const v = j.variant;
+      const file = `${e.code}_DEMO_${v.abbr}_${slug(j.demo.name || 'carta')}_${P.pad(j.demo.n, v.total)}-${v.total}`;
+      await put(`${file}.png`, j.design.sides.front, j.card);
+      const back = j.design.sides.back;
+      if (back && back.fields.length) await put(`${file}_reverso.png`, back, j.card);
+      else if (back && back.file && !backs.has(j.design.id)) {
+        backs.add(j.design.id);
+        await put(`reverso${backs.size > 1 ? `_${slug(j.design.name)}` : ''}.png`, back, j.card);
+      }
+      csv.push([`${file}.png`, j.demo.name, v.name, `${P.pad(j.demo.n, v.total)}/${v.total}`, j.card.code].map(q).join(','));
+    }
+    files.push({ name: 'lista.csv', data: enc.encode(`\ufeff${csv.join('\n')}\n`) });
+    download(zip(files), `${e.code}_DEMO_imagenes${bleed ? '_con-sangrado' : ''}.zip`, 'application/zip');
   }
 
   async function printVariant(v, onlyCard) {
@@ -1063,7 +1129,7 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
       }
       case 'slip': {
         const c = S.claims.find((x) => x.id === id);
-        const card = S.cards.find((x) => x.id === c.cardId) || {};
+        const card = cardById(c.cardId) || {};
         const v = S.variants[card.variantId] || {};
         return act(async () => {
           const bytes = await P.buildSlip({ base: B, claim: c, card, variant: v, edition: S.settings.edition, url: `${location.origin}${B}#entrega=${c.id}` });
@@ -1083,6 +1149,26 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
         render();
         return act(() => printVariant(v), 'PDF de imprenta listo.');
       }
+      case 'demo-create': {
+        const [variantId, name] = String(($('#demo-pick') || {}).value || '').split('|');
+        return act(() => api('demo-create', { variantId, name, n: ($('#demo-n') || {}).value || 0 }), 'Carta demo creada.');
+      }
+      case 'demo-set': {
+        const a2 = t.dataset.a;
+        const d = (S.demos || []).find((x) => x.id === id) || {};
+        if (a2 === 'delete' && !window.confirm(`¿Borrar la carta demo ${d.name}? Su código deja de existir para siempre.`)) return;
+        if (a2 === 'reset' && !window.confirm(`¿Reiniciar ${d.name}? El código vuelve a servir para un canje. Hazlo solo si ese código no ha salido en ningún video.`)) return;
+        return act(() => api('demo-set', { id, action: a2 }), { off: 'Código desactivado: ya no funciona en la página.', on: 'Código activado de nuevo.', reset: 'Carta demo sin usar otra vez.', delete: 'Carta demo borrada.' }[a2]);
+      }
+      case 'demo-a4':
+        ui.busy = 'Generando pliego A4 de las cartas demo…';
+        render();
+        return act(() => demoA4().finally(() => (ui.busy = '')), 'Pliego A4 demo listo (tiro y retiro).');
+      case 'demo-images':
+        ui.imgBleed = Boolean(($('#img-bleed') || {}).checked);
+        ui.busy = 'Generando imágenes de las cartas demo…';
+        render();
+        return act(() => demoImages().finally(() => (ui.busy = '')), 'Imágenes demo listas.');
       case 'duplex-save': {
         const v = (id) => String(($(id) || {}).value || '0').replace(',', '.');
         return act(() => api('settings', { duplex: { x: v('#dx'), y: v('#dy') } }), 'Ajuste del reverso guardado. Los próximos pliegos A4 salen con él.');

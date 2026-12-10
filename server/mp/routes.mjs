@@ -270,7 +270,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
           } catch {
             photo = null;
           }
-          notify.claimToTelegram({ claim: c, card, variant: v, origin: origin(req), consoleBase: base, photo });
+          notify.claimToTelegram({ claim: c, card, variant: v, origin: origin(req), consoleBase: base, photo, demo: Boolean(card.demo) });
           notify.statusMail({ claim: c, card, variant: v, pickup: pickup(), origin: origin(req) });
         }
         return out(200, { ...r, card: mp.publicCard(card), pickup: pickup() });
@@ -461,6 +461,21 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
             const b = await body(req);
             return json(res, 200, { codes: mp.exportAllCodes(by, b.purpose === 'images' ? 'images' : 'list') });
           }
+          case 'demo-create': {
+            if (!me.owner) throw new Error('Solo el dueño crea cartas demo.');
+            const b = await body(req);
+            mp.createDemo(b, by);
+            break;
+          }
+          case 'demo-set': {
+            if (!me.owner) throw new Error('Solo el dueño cambia las cartas demo.');
+            const b = await body(req);
+            mp.setDemo(b.id, b.action, by);
+            break;
+          }
+          case 'demo-codes':
+            if (!me.owner) throw new Error('Solo el dueño descarga las cartas demo.');
+            return json(res, 200, { codes: mp.demoCodes(by) });
           case 'codes-regen': {
             if (!me.owner) throw new Error('Solo el dueño puede regenerar los códigos.');
             const n = mp.regenerateCodes(by);

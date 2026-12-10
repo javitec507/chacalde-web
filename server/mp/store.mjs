@@ -201,7 +201,10 @@ export class MysteryPack {
     const core = coreOf(input);
     if (!core) return null;
     const h = this.hash(core);
-    return Object.values(this.data.cards).find((c) => c.codeHash === h) || null;
+    const card = Object.values(this.data.cards).find((c) => c.codeHash === h) || null;
+    // a demo card that was switched off is simply not a code any more
+    if (card && card.demo && !card.active) return null;
+    return card;
   }
 
   // ---------- campaign ----------
@@ -373,6 +376,7 @@ export class MysteryPack {
     if (!v) return;
     if (this.cardsOf(variantId).some((c) => c.status !== 'available')) throw new Error('Esa variante tiene cartas canjeadas: no se puede borrar.');
     for (const c of this.cardsOf(variantId)) delete this.data.cards[c.id];
+    for (const c of this.demoList()) if (c.variantId === variantId) delete this.data.cards[c.id];
     delete this.data.variants[variantId];
     this.log(by, `Variante borrada: ${v.name}`);
     this.save();
@@ -383,8 +387,64 @@ export class MysteryPack {
     const order = new Map(((v && v.names) || []).map((nm, i) => [nm, i]));
     const at = (c) => (order.has(c.series) ? order.get(c.series) : 999);
     return Object.values(this.data.cards)
-      .filter((c) => c.variantId === variantId)
+      .filter((c) => c.variantId === variantId && !c.demo)
       .sort((a, b) => at(a) - at(b) || a.n - b.n);
+  }
+
+  // ---------- demo cards (marketing) ----------
+  // Real redemption cards with their own codes, kept apart from the edition: not in the variant lists,
+  // exports, counts or code lists. Each code works for one normal claim (marked demo); once it has been
+  // shown on camera the owner switches it off and it stops existing for the claim page.
+  demoList() {
+    const order = Object.values(this.data.variants)
+      .sort((a, b) => (a.created < b.created ? -1 : 1))
+      .map((v) => v.id);
+    return Object.values(this.data.cards)
+      .filter((c) => c.demo)
+      .sort((a, b) => order.indexOf(a.variantId) - order.indexOf(b.variantId) || (a.created < b.created ? -1 : 1));
+  }
+
+  createDemo(input, by) {
+    const v = this.data.variants[input.variantId];
+    if (!v) throw new Error('Escoge la variante.');
+    const name = str(input.name, 60);
+    if (!name) throw new Error('Escoge la carta (personaje).');
+    if (this.demoList().length >= 30) throw new Error('Máximo 30 cartas demo.');
+    const n = clamp(Math.round(num(input.n, 0)), 0, v.total);
+    const core = this.newCore();
+    const cid = id('d');
+    this.data.cards[cid] = { id: cid, demo: true, active: true, variantId: v.id, series: name, n, name, codeHash: this.hash(core), codeEnc: this.encrypt(core), last4: core.slice(-4), designId: null, location: '', status: 'available', created: now(), updated: now() };
+    this.log(by, `Carta demo creada: ${name} · ${v.name} (N° ${n})`);
+    this.save();
+    return cid;
+  }
+
+  /** off: the code stops working · on: works again · reset: unused again (a new take) · delete */
+  setDemo(cardId, action, by) {
+    const c = this.data.cards[cardId];
+    if (!c || !c.demo) throw new Error('Carta demo no encontrada.');
+    const v = this.data.variants[c.variantId] || {};
+    const what = { off: 'desactivada', on: 'activada', reset: 'reiniciada (sin usar)', delete: 'borrada' }[action];
+    if (!what) throw new Error('Acción no válida.');
+    if (action === 'off') c.active = false;
+    if (action === 'on') c.active = true;
+    if (action === 'reset') {
+      c.status = 'available';
+      c.claimId = null;
+      c.active = true;
+    }
+    if (action === 'delete') delete this.data.cards[cardId];
+    else c.updated = now();
+    this.log(by, `Carta demo ${what}: ${c.name} · ${v.name || ''}`);
+    this.save();
+  }
+
+  /** Demo codes for their print files (not an edition export). Logged. */
+  demoCodes(by) {
+    const rows = this.demoList().map((c) => ({ id: c.id, code: this.fullCode(c) }));
+    this.log(by, `Descargó las cartas demo (${rows.length})`);
+    this.save();
+    return rows;
   }
 
   updateCards(list, by) {
@@ -409,7 +469,7 @@ export class MysteryPack {
   /** New random codes for every card, only while nothing has left the server (no export, no claim). */
   regenerateCodes(by) {
     if (this.data.exports.length) throw new Error('Ya se exportaron códigos: no se pueden regenerar.');
-    const cards = Object.values(this.data.cards);
+    const cards = Object.values(this.data.cards).filter((c) => !c.demo);
     if (cards.some((c) => c.status !== 'available')) throw new Error('Hay cartas canjeadas: no se pueden regenerar los códigos.');
     for (const c of cards) {
       delete c.codeHash;
@@ -563,12 +623,13 @@ export class MysteryPack {
       notes: str(info.notes, 300),
       photos: { front: photos.front || null, back: photos.back || null },
       status: 'pending',
+      ...(card.demo ? { demo: true } : {}),
       history: [{ at: now(), by: 'público', what: 'Canje registrado' }]
     };
     card.status = 'claimed';
     card.claimId = id;
     card.updated = now();
-    this.log('público', `Canje ${no}: ${card.name || 'carta'} (${(this.data.variants[card.variantId] || {}).abbr} ${card.n})`);
+    this.log('público', `Canje ${no}${card.demo ? ' (DEMO)' : ''}: ${card.name || 'carta'} (${(this.data.variants[card.variantId] || {}).abbr} ${card.n})`);
     this.save();
     return { no, at: this.data.claims[id].at, id };
   }
@@ -584,7 +645,7 @@ export class MysteryPack {
     if (action === 'reject' && c.status === 'delivered') throw new Error('Ya fue entregado.');
     c.status = step[1];
     c.history.push({ at: now(), by, what: { approve: 'Aprobado', prepare: 'Listo para retirar', deliver: 'Entregado', reject: `Rechazado${note ? `: ${str(note, 120)}` : ''}` }[action] });
-    if (card) {
+    if (card && card.claimId === c.id) {
       if (action === 'reject') {
         card.status = 'available';
         card.claimId = null;
@@ -622,9 +683,12 @@ export class MysteryPack {
     const { settings, designs, variants, exports, audit } = this.data;
     const test = { code: this.testCode(), public: this.data.test.public };
     const cards = Object.values(this.data.cards)
+      .filter((c) => !c.demo)
       .sort((a, b) => (a.variantId === b.variantId ? a.n - b.n : a.variantId < b.variantId ? -1 : 1))
       .map(({ codeHash, codeEnc, ...c }) => c);
+    // demo codes are made to be shown on camera: the console lists them
+    const demos = this.demoList().map(({ codeHash, codeEnc, ...c }) => ({ ...c, code: this.fullCode({ codeEnc }) }));
     const claims = Object.values(this.data.claims || {}).sort((a, b) => (a.at < b.at ? 1 : -1));
-    return { settings, designs, variants, cards, claims, test, exports: exports.slice(0, 30), audit: audit.slice(0, 60), open: this.campaignOpen() };
+    return { settings, designs, variants, cards, demos, claims, test, exports: exports.slice(0, 30), audit: audit.slice(0, 60), open: this.campaignOpen() };
   }
 }

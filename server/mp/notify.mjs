@@ -79,14 +79,14 @@ export function createNotify(dir, { log = () => {} } = {}) {
   }
 
   /** New claim → message to the owner's Telegram, with the card photo and buttons to WhatsApp and the console. */
-  function claimToTelegram({ claim, card, variant, origin, consoleBase, photo, test }) {
+  function claimToTelegram({ claim, card, variant, origin, consoleBase, photo, test, demo }) {
     const t = sec.telegram;
     if (!t || !t.token || !t.chatId) return;
     const first = String(claim.name || '').split(/\s+/)[0];
     const wa = waNumber(claim.phone);
     const prize = `${card.name || 'Premio'} — ${variant.name || ''} N° ${pad(card.n, variant.total || 1)}/${variant.total || 1}`;
     const text = [
-      `${test ? '🧪 <b>PRUEBA</b> · ' : ''}🎉 <b>Nuevo canje ${esc(claim.no)}</b>`,
+      `${test ? '🧪 <b>PRUEBA</b> · ' : ''}${demo ? '🎬 <b>DEMO</b> (carta de marketing) · ' : ''}🎉 <b>Nuevo canje ${esc(claim.no)}</b>`,
       '',
       `🃏 <b>${esc(prize)}</b>`,
       `👤 ${esc(claim.name)}`,
