@@ -331,6 +331,14 @@
           page.drawLine({ start: { x: X(gx + COLS * cw + gap), y: Y(y) }, end: { x: X(PW), y: Y(y) }, thickness: t, color: k });
         }
     };
+    // Full-length cut guides, front (tiro) only: every cut line edge to edge, dotted, very thin, 20 % black.
+    const guides = (page) => {
+      const o = { thickness: 0.25, color: rgb(0, 0, 0), opacity: 0.2, dashArray: [1.2, 1.2], dashPhase: 0 };
+      for (let c = 0; c < COLS; c += 1)
+        for (const x of [gx + c * cw + setup.bleed, gx + c * cw + setup.bleed + setup.trimW]) page.drawLine({ start: { x: X(x), y: Y(0) }, end: { x: X(x), y: Y(PH) }, ...o });
+      for (let r = 0; r < ROWS; r += 1)
+        for (const y of [gy + r * ch + setup.bleed, gy + r * ch + setup.bleed + setup.trimH]) page.drawLine({ start: { x: X(0), y: Y(y) }, end: { x: X(PW), y: Y(y) }, ...o });
+    };
     const tag = (page, sheet, side, slot) => page.drawText(`${typeof label === 'function' ? label(slot) : label} · pliego ${sheet}/${sheets} · ${side}`, { x: X(gx), y: Y(PH - 2.2), size: 5, font: helv, color: rgb(0, 0, 0) });
     let done = 0;
     for (let sh = 0; sh < sheets; sh += 1) {
@@ -344,6 +352,7 @@
         onProgress(done / jobs.length);
       }
       marks(front);
+      guides(front);
       tag(front, sh + 1, 'TIRO', slot);
       const back = ctx.doc.addPage([X(PW), X(PH)]);
       for (let i = 0; i < slot.length; i += 1) {
