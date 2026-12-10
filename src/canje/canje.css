@@ -244,3 +244,8 @@ label.f input:focus,label.f textarea:focus{outline:2px solid #fff;outline-offset
 /* the art is shown, not handed over: no dragging, no selecting, no long-press "save image" */
 .app img,.pk img{-webkit-user-drag:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;pointer-events:none}
 .holo,.sample-card,.rv-card,.cardbox,.pk,.chip,.claim{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+
+/* footer: the way back to the certificate */
+.foot{flex:none;text-align:center;padding:6px 16px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.foot a{color:var(--muted);font-size:12.5px;font-weight:700;text-decoration:none;letter-spacing:.02em}
+.foot a:hover,.foot a:focus-visible{color:#fff;text-decoration:underline}
