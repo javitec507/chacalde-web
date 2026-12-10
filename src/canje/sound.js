@@ -1,17 +1,32 @@
-// Mystery Pack sounds. Browsers only allow sound after a tap, so the pack you tap to open wakes the audio.
-// Two sources: the site's sprite (chime, stamp, pen, shutter, tick) and a few made on the spot with
-// Web Audio (foil rip, whoosh, sparkle, pop, error). On iPhone it plays with the silent switch on too.
-// The only thing kept is the mute choice (same key as the certificate site).
-const SFX = { chime: [0, 2.02], stamp: [2.17, 0.42], pen: [2.74, 0.94], shutter: [3.83, 0.26], tick: [4.24, 0.045] };
-const LEVEL = { chime: 0.45, stamp: 0.95, pen: 0.5, shutter: 0.5, tick: 0.3 };
+// Mystery Pack · canje sounds: one sprite of short effects (made with Magnific), played with Web Audio.
+// Browsers only allow sound after a tap, so the first tap wakes the audio.
+// iPhone: it plays with the silent switch on too. Two ways, for old and new iOS:
+//   1) navigator.audioSession.type = 'playback' (Safari 16.4+)
+//   2) a silent <audio> loop started on that tap, which puts the page in "media playback" mode.
+// The person can still turn the sound off with the button in the header (remembered on the device).
+const SFX = {
+  whoosh: [0.0, 0.242],
+  whoosh2: [0.362, 0.556],
+  tap: [1.038, 0.135],
+  scan: [1.292, 0.31],
+  tick: [1.722, 0.12],
+  shutter: [1.962, 0.095],
+  rip: [2.177, 1.425],
+  riser: [3.722, 1.825],
+  fanfare: [5.668, 1.978],
+  chime: [7.766, 1.283],
+  error: [9.169, 0.4],
+  stamp: [9.689, 0.42]
+};
+const LEVEL = { whoosh: 0.32, whoosh2: 0.28, tap: 0.4, scan: 0.6, tick: 0.18, shutter: 0.7, rip: 0.7, riser: 0.55, fanfare: 0.75, chime: 0.6, error: 0.5, stamp: 0.85 };
 const KEY = 'chacalde:sonido';
 
 let ctx = null;
 let out = null;
 let sprite = null;
-let spriteUrl = '';
+let bytes = null;
 let loading = null;
-let noise = null;
+let keepAlive = null;
 let muted = readMuted();
 const subs = new Set();
 
@@ -23,8 +38,34 @@ function readMuted() {
   }
 }
 
+/** Starts downloading the sprite right away, so it is ready by the first tap. */
 export function setSpriteUrl(url) {
-  spriteUrl = url;
+  bytes = fetch(url)
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    .catch(() => null);
+}
+
+/** Half a second of silence as a WAV, for the <audio> that keeps iOS in playback mode. */
+function silentWav() {
+  const n = 4000;
+  const b = new ArrayBuffer(44 + n);
+  const v = new DataView(b);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF');
+  v.setUint32(4, 36 + n, true);
+  w(8, 'WAVE');
+  w(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  w(36, 'data');
+  v.setUint32(40, n, true);
+  for (let i = 0; i < n; i += 1) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 }
 
 /** Wake the audio. Must run inside a tap or key press. */
@@ -37,6 +78,20 @@ export function unlock() {
   } catch {
     /* not supported */
   }
+  if (!keepAlive && /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) {
+    try {
+      keepAlive = document.createElement('audio');
+      keepAlive.setAttribute('x-webkit-airplay', 'deny');
+      keepAlive.setAttribute('playsinline', '');
+      keepAlive.disableRemotePlayback = true;
+      keepAlive.loop = true;
+      keepAlive.preload = 'auto';
+      keepAlive.src = silentWav();
+      keepAlive.play().catch(() => {});
+    } catch {
+      keepAlive = null;
+    }
+  } else if (keepAlive && keepAlive.paused) keepAlive.play().catch(() => {});
   if (!ctx) {
     try {
       ctx = new AC({ latencyHint: 'interactive' });
@@ -54,10 +109,9 @@ export function unlock() {
     s.start(0);
     ctx.resume().catch(() => {});
   }
-  if (!sprite && !loading && spriteUrl) {
-    loading = fetch(spriteUrl)
-      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
-      .then((b) => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej)))
+  if (!sprite && !loading && bytes) {
+    loading = bytes
+      .then((b) => (b ? new Promise((res, rej) => ctx.decodeAudioData(b.slice(0), res, rej)) : Promise.reject(new Error('sin audio'))))
       .then((buf) => (sprite = buf))
       .catch(() => (loading = null));
   }
@@ -68,99 +122,25 @@ if (typeof window !== 'undefined') {
     window.addEventListener(
       e,
       () => {
-        if (!ctx || ctx.state !== 'running') unlock();
+        if (!ctx || ctx.state !== 'running' || (keepAlive && keepAlive.paused)) unlock();
       },
       { capture: true, passive: true }
     )
   );
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && ctx && !muted && ctx.state !== 'running') ctx.resume().catch(() => {});
+    if (document.hidden) {
+      if (keepAlive) keepAlive.pause();
+    } else if (ctx && !muted) {
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    }
   });
 }
 
-const ready = () => Boolean(ctx && out && ctx.state === 'running' && !muted && !document.hidden);
+const ready = () => Boolean(ctx && out && sprite && ctx.state === 'running' && !muted && !document.hidden);
 
-function noiseBuffer() {
-  if (!noise) {
-    noise = ctx.createBuffer(1, ctx.sampleRate * 1.2, ctx.sampleRate);
-    const d = noise.getChannelData(0);
-    for (let i = 0; i < d.length; i += 1) d[i] = Math.random() * 2 - 1;
-  }
-  return noise;
-}
-
-function env(g, t, peak, attack, release) {
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + attack);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + attack + release);
-}
-
-function tone(freq, t, { type = 'sine', peak = 0.2, attack = 0.005, release = 0.5, to = null, detune = 0 } = {}) {
-  const o = ctx.createOscillator();
-  o.type = type;
-  o.frequency.setValueAtTime(freq, t);
-  if (to) o.frequency.exponentialRampToValueAtTime(to, t + attack + release);
-  o.detune.value = detune;
-  const g = ctx.createGain();
-  env(g, t, peak, attack, release);
-  o.connect(g);
-  g.connect(out);
-  o.start(t);
-  o.stop(t + attack + release + 0.05);
-}
-
-function hiss(t, { dur = 0.3, peak = 0.3, from = 600, to = 2400, q = 1.2, type = 'bandpass', attack = 0.02 } = {}) {
-  const s = ctx.createBufferSource();
-  s.buffer = noiseBuffer();
-  const f = ctx.createBiquadFilter();
-  f.type = type;
-  f.Q.value = q;
-  f.frequency.setValueAtTime(from, t);
-  f.frequency.exponentialRampToValueAtTime(to, t + dur);
-  const g = ctx.createGain();
-  env(g, t, peak, attack, dur);
-  s.connect(f);
-  f.connect(g);
-  g.connect(out);
-  s.start(t, Math.random() * 0.4);
-  s.stop(t + attack + dur + 0.05);
-}
-
-const MADE = {
-  // foil pack tearing: a run of crackly bursts rising in pitch
-  rip(t) {
-    for (let i = 0; i < 9; i += 1) hiss(t + i * 0.032 + Math.random() * 0.012, { dur: 0.05 + Math.random() * 0.05, peak: 0.28 + Math.random() * 0.2, from: 1400 + i * 260, to: 3800 + i * 300, q: 2.4, attack: 0.003 });
-    hiss(t, { dur: 0.42, peak: 0.12, from: 900, to: 5200, q: 0.7, attack: 0.01 });
-  },
-  whoosh(t) {
-    hiss(t, { dur: 0.34, peak: 0.32, from: 280, to: 2200, q: 1.6, attack: 0.08 });
-  },
-  sparkle(t) {
-    [1568, 2093, 2637, 3136, 3951, 4699].forEach((f, i) => tone(f, t + i * 0.055, { type: 'triangle', peak: 0.07, release: 0.7, detune: (Math.random() - 0.5) * 14 }));
-    hiss(t + 0.05, { dur: 0.8, peak: 0.04, from: 6000, to: 9000, q: 0.5, type: 'highpass' });
-  },
-  pop(t) {
-    tone(420, t, { peak: 0.18, release: 0.09, to: 900 });
-  },
-  error(t) {
-    tone(196, t, { type: 'square', peak: 0.05, release: 0.12 });
-    tone(165, t + 0.13, { type: 'square', peak: 0.05, release: 0.18 });
-  },
-  rise(t) {
-    tone(220, t, { type: 'sawtooth', peak: 0.03, attack: 0.6, release: 0.25, to: 880 });
-    hiss(t, { dur: 0.8, peak: 0.06, from: 400, to: 4000, q: 0.8, attack: 0.6 });
-  }
-};
-
-/** Play an effect: chime, stamp, pen, shutter, tick (sprite) or rip, whoosh, sparkle, pop, error, rise (made here). */
+/** Play an effect: whoosh, whoosh2, tap, scan, tick, shutter, rip, riser, fanfare, chime, error, stamp. */
 export function sfx(name, { delay = 0, gain = 1, rate = 1 } = {}) {
-  if (!ready()) return;
-  const t = ctx.currentTime + delay;
-  if (MADE[name]) {
-    MADE[name](t);
-    return;
-  }
-  if (!sprite || !SFX[name]) return;
+  if (!ready() || !SFX[name]) return;
   const [offset, length] = SFX[name];
   const s = ctx.createBufferSource();
   s.buffer = sprite;
@@ -169,7 +149,16 @@ export function sfx(name, { delay = 0, gain = 1, rate = 1 } = {}) {
   g.gain.value = LEVEL[name] * gain;
   s.connect(g);
   g.connect(out);
-  s.start(t, offset, length);
+  s.start(ctx.currentTime + delay, offset, length);
+}
+
+/** A short buzz on phones that have it (Android; iPhone ignores it). */
+export function buzz(p = 30) {
+  try {
+    if (!muted && navigator.vibrate) navigator.vibrate(p);
+  } catch {
+    /* no vibration */
+  }
 }
 
 export const isMuted = () => muted;
@@ -184,6 +173,7 @@ export function setMuted(v) {
     if (muted) ctx.suspend().catch(() => {});
     else ctx.resume().catch(() => {});
   }
+  if (muted && keepAlive) keepAlive.pause();
   if (!muted) unlock();
   subs.forEach((f) => f(muted));
 }

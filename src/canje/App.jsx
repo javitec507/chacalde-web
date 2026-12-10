@@ -1,5 +1,7 @@
 // Mystery Pack · canje: one screen per step, each fits the screen (no scrolling), button at the bottom.
-// code → reveal → datos → entrega → fotos → confirmar → done. Phone: one column. Desktop: card left, step right.
+// code (typed or scanned) → reveal → datos → verificar (email code) → foto → confirmar → done.
+// Plus "Mis canjes": sign in with the email and follow the claim (approved, ready for pickup, delivered).
+// Phone: one column. Desktop: card left, step right.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import BlurText from '../components/reactbits/BlurText.jsx';
@@ -8,12 +10,15 @@ import Holo from './Holo.jsx';
 import PackLoader from './PackLoader.jsx';
 import Reveal, { Burst } from './Reveal.jsx';
 import Sample from './Sample.jsx';
-import { num, post, renderCard, shareOrDownload, shrinkPhoto } from './lib.js';
+import Scanner from './Scanner.jsx';
+import { loadImg, num, post, renderCard, shareOrDownload, shrinkPhoto } from './lib.js';
+import { buzz, isMuted, onMute, setMuted, sfx } from './sound.js';
 
-const EMPTY_FORM = { name: '', phone: '', email: '', delivery: '', address: '', consent: false };
+const EMPTY_FORM = { name: '', phone: '', email: '', consent: false };
 const EASE = [0.22, 1, 0.36, 1];
 const PHONE_OK = (p) => String(p || '').replace(/\D/g, '').length >= 7;
-const EMAIL_OK = (e) => !e || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const EMAIL_OK = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || '') ? iso.slice(0, 10).split('-').reverse().join('/') : '');
 // What people type, shaped like the printed code: XXXX-XXXX-XXXX (letters and numbers only).
 const shape = (v) =>
   String(v || '')
@@ -31,8 +36,24 @@ function readHash() {
   }
 }
 
-const flow = (photoCheck) => ['code', 'reveal', 'datos', 'entrega', ...(photoCheck ? ['fotos'] : []), 'confirmar', 'done'];
-const FORM = ['datos', 'entrega', 'fotos', 'confirmar'];
+const flow = (S) => ['code', 'reveal', 'datos', ...(S.mail ? ['verificar'] : []), ...(S.photoCheck ? ['fotos'] : []), 'confirmar', 'done'];
+const FORM = ['datos', 'verificar', 'fotos', 'confirmar'];
+
+const STATUS = {
+  pending: ['Recibido', 'Lo estamos revisando.'],
+  approved: ['Aprobado', 'Tu premio se está preparando.'],
+  prepared: ['Listo para retirar', 'Ya puedes pasar a buscarlo.'],
+  delivered: ['Entregado', '¡Disfrútalo!'],
+  rejected: ['No aprobado', 'Escríbenos por WhatsApp para revisarlo.']
+};
+const ORDER = ['pending', 'approved', 'prepared', 'delivered'];
+
+/** Pickup info as short lines (place, hours, from when). */
+function pickupLines(p) {
+  if (!p) return [];
+  const t = (x) => String(x || '').trim().replace(/\.$/, '');
+  return [p.from ? `Listo para retirar desde el ${dmy(p.from)}` : '', t(p.place), t(p.hours), t(p.note)].filter(Boolean);
+}
 
 /** One screen: visual (card) + body + the button at the bottom. Phone: stacked. Desktop: side by side. */
 function Step({ visual, mobileVisual = true, children, actions, className = '' }) {
@@ -63,7 +84,7 @@ function PrizeChip({ S }) {
 }
 
 function FormHead({ S, title, onBack }) {
-  const steps = FORM.filter((k) => k !== 'fotos' || S.photoCheck);
+  const steps = FORM.filter((k) => flow(S).includes(k));
   const i = steps.indexOf(S.step) + 1;
   return (
     <>
@@ -81,21 +102,62 @@ function FormHead({ S, title, onBack }) {
   );
 }
 
+function CamIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </svg>
+  );
+}
+
+function SoundToggle() {
+  const [off, setOff] = useState(isMuted);
+  useEffect(() => onMute(setOff), []);
+  return (
+    <button type="button" className="mute" onClick={() => setMuted(!off)} aria-label={off ? 'Activar sonido' : 'Silenciar'} aria-pressed={off}>
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 9h4l5-4v14l-5-4H4z" />
+        {off ? <path d="M17 9l5 6M22 9l-5 6" /> : <path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12" />}
+      </svg>
+    </button>
+  );
+}
+
+/** Image of the prize: the real card if it was uploaded, else the Redemption Card drawn like the print. */
+async function prizeImage(card, assets) {
+  if (card.prize) {
+    const src = `${assets}/art/${card.prize}`;
+    try {
+      const im = await loadImg(src);
+      return { img: src, ar: im.naturalWidth / im.naturalHeight };
+    } catch {
+      /* fall back to the drawn card */
+    }
+  }
+  const cv = await renderCard(card, assets);
+  return { img: cv.toDataURL('image/jpeg', 0.92), ar: card.card.trimW / card.card.trimH };
+}
+
 export default function App({ cfg }) {
   const reduce = useReducedMotion();
-  const [hashCode] = useState(() => {
+  const [hash] = useState(() => {
     const c = readHash();
     if (c) history.replaceState(null, '', location.pathname);
     return c;
   });
+  const wantsAccount = /^mis-canjes$/i.test(hash);
+  const hashCode = wantsAccount ? '' : hash;
   const [S, setS] = useState(() => ({
-    step: cfg.closed ? 'closed' : 'loading',
+    step: cfg.closed && !wantsAccount ? 'closed' : 'loading',
     dir: 1,
     code: shape(hashCode),
     card: null,
     taken: false,
     photoCheck: true,
-    delivery: [],
+    mail: false,
+    user: null,
+    pickup: null,
     photos: {},
     previews: {},
     uploading: {},
@@ -104,7 +166,13 @@ export default function App({ cfg }) {
     err: '',
     busy: false,
     shown: false,
-    form: EMPTY_FORM
+    form: EMPTY_FORM,
+    otp: '',
+    devCode: '',
+    sentAt: 0,
+    scanning: false,
+    scanPhoto: null,
+    acct: { email: '', sent: false, otp: '', claims: null, devCode: '' }
   }));
   const patch = useCallback((o) => setS((s) => ({ ...s, ...(typeof o === 'function' ? o(s) : o) })), []);
   const api = (action, data, headers) => post(cfg.api, action, data, headers);
@@ -116,6 +184,7 @@ export default function App({ cfg }) {
   // Forward pushes a history entry, so the phone's back button walks back through the steps.
   const go = (step, extra = {}) => {
     history.pushState({ s: step }, '');
+    sfx('whoosh');
     patch({ step, dir: 1, err: '', ...extra });
   };
   const back = () => history.back();
@@ -127,45 +196,21 @@ export default function App({ cfg }) {
         return;
       }
       const to = (e.state && e.state.s) || 'code';
-      patch((s) => ({ step: to !== 'code' && !s.card ? 'code' : to, dir: -1, err: '' }));
+      sfx('whoosh2');
+      patch((s) => ({ step: ['code', 'cuenta', 'mis'].includes(to) || s.card ? to : 'code', dir: -1, err: '' }));
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [patch]);
 
-  const check = async (input) => {
-    const code = String(input || '').trim();
-    if (!code) return;
-    patch({ code, busy: true, err: '' });
-    const r = await api('check', { code });
-    if (r.status === 200 || r.status === 409) {
-      const img = (await renderCard(r.card, cfg.assets)).toDataURL('image/jpeg', 0.92);
-      go('reveal', { card: r.card, taken: r.status === 409, photoCheck: r.photoCheck !== false, delivery: r.delivery || ['Retiro en persona'], img, busy: false, shown: false, photos: {}, previews: {}, uploading: {}, form: EMPTY_FORM });
-    } else {
-      patch({ busy: false, step: 'code', err: r.error || 'No pudimos revisar el código.' });
-    }
-  };
-  const checkRef = useRef(check);
-  useLayoutEffect(() => {
-    checkRef.current = check;
-  });
-
-  const afterLoader = () => {
-    history.replaceState({ s: 'code' }, '');
-    if (hashCode) {
-      patch({ step: 'checking' });
-      checkRef.current(hashCode);
-    } else patch({ step: 'code' });
-  };
-
-  const photo = async (side, file) => {
+  const photo = async (side, file, code) => {
     if (!file) return;
     patch((s) => ({ err: '', uploading: { ...s.uploading, [side]: true } }));
     try {
       const blob = await shrinkPhoto(file);
       const url = URL.createObjectURL(blob);
       patch((s) => ({ previews: { ...s.previews, [side]: url } }));
-      const r = await api('photo', blob, { 'Content-Type': 'image/jpeg', 'X-Code': S.code });
+      const r = await api('photo', blob, { 'Content-Type': 'image/jpeg', 'X-Code': code });
       if (r.status !== 200) throw new Error(r.error);
       patch((s) => ({ photos: { ...s.photos, [side]: r.photo }, uploading: { ...s.uploading, [side]: false } }));
     } catch (e) {
@@ -177,37 +222,137 @@ export default function App({ cfg }) {
     }
   };
 
+  const check = async (input, scanPhoto = null) => {
+    const code = shape(input);
+    if (code.replace(/-/g, '').length < 12) return;
+    sfx('tap');
+    patch({ code, busy: true, err: '' });
+    const r = await api('check', { code });
+    if (r.status === 200 || r.status === 409) {
+      const { img, ar } = await prizeImage(r.card, cfg.assets);
+      const form = { ...EMPTY_FORM, email: r.user || '' };
+      go('reveal', { card: { ...r.card, ar }, taken: r.status === 409, photoCheck: r.photoCheck !== false, mail: Boolean(r.mail), user: r.user || null, pickup: r.pickup || null, img, busy: false, shown: false, photos: {}, previews: {}, uploading: {}, form, otp: '', devCode: '' });
+      if (r.status === 200 && scanPhoto && r.photoCheck !== false) photo('front', scanPhoto, code);
+    } else {
+      sfx('error');
+      buzz(60);
+      patch({ busy: false, step: 'code', err: r.error || 'No pudimos revisar el código.' });
+    }
+  };
+  const checkRef = useRef(check);
+  useLayoutEffect(() => {
+    checkRef.current = check;
+  });
+
+  const openAccount = async () => {
+    const r = await api('me', {});
+    if (r.status === 200) go('mis', { acct: { email: r.user, sent: false, otp: '', claims: r.claims, devCode: '' }, pickup: r.pickup });
+    else go('cuenta', { acct: { email: S.form.email || '', sent: false, otp: '', claims: null, devCode: '' } });
+  };
+  const openRef = useRef(openAccount);
+  useLayoutEffect(() => {
+    openRef.current = openAccount;
+  });
+
+  // A link to #mis-canjes while the page is already open (e.g. from the done screen of another tab).
+  useEffect(() => {
+    const onHash = () => {
+      if (/^#mis-canjes$/i.test(location.hash)) {
+        history.replaceState(null, '', location.pathname);
+        openRef.current();
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const afterLoader = () => {
+    history.replaceState({ s: 'code' }, '');
+    if (wantsAccount) {
+      patch({ step: cfg.closed ? 'closed' : 'code' });
+      openRef.current();
+    } else if (hashCode) {
+      patch({ step: 'checking' });
+      checkRef.current(hashCode);
+    } else patch({ step: 'code' });
+  };
+
+  const onScanned = useCallback(({ code, photo: blob }) => {
+    patch({ scanning: false, code: shape(code), scanPhoto: blob });
+    checkRef.current(code, blob);
+  }, [patch]);
+
+  // ---------- email code ----------
+  const sendOtp = async (email, toAccount) => {
+    patch({ busy: true, err: '' });
+    const r = await api('otp', { email });
+    if (r.status !== 200) {
+      sfx('error');
+      patch({ busy: false, err: r.error || 'No pudimos enviar el código.' });
+      return false;
+    }
+    if (toAccount) patch((s) => ({ busy: false, acct: { ...s.acct, email, sent: true, otp: '', devCode: r.devCode || '' }, sentAt: Date.now() }));
+    else patch({ busy: false, devCode: r.devCode || '', otp: '', sentAt: Date.now() });
+    return true;
+  };
+  const verify = async (email, code, toAccount) => {
+    patch({ busy: true, err: '' });
+    const r = await api('verify', { email, code });
+    if (r.status !== 200) {
+      sfx('error');
+      buzz(60);
+      patch({ busy: false, err: r.error || 'Ese código no es.' });
+      return;
+    }
+    sfx('scan');
+    if (toAccount) {
+      const me = await api('me', {});
+      patch({ busy: false, user: r.user });
+      go('mis', { acct: { email: r.user, sent: false, otp: '', claims: me.claims || [], devCode: '' }, pickup: me.pickup || S.pickup });
+    } else {
+      patch({ busy: false, user: r.user });
+      const order = flow(S);
+      go(order[order.indexOf('verificar') + 1]);
+    }
+  };
+
   const claim = async () => {
     patch({ busy: true, err: '' });
-    const f = { ...S.form, delivery: S.form.delivery || S.delivery[0] || '' };
-    const r = await api('claim', { code: S.code, ...f, photos: S.photos });
+    const r = await api('claim', { code: S.code, ...S.form, email: S.form.email.trim(), photos: S.photos });
     if (r.status === 200) {
       history.replaceState({ s: 'done' }, '');
-      patch({ busy: false, result: r, step: 'done', dir: 1 });
+      patch({ busy: false, result: r, step: 'done', dir: 1, pickup: r.pickup || S.pickup });
     } else {
+      sfx('error');
       const msg = r.error || 'No se pudo registrar. Intenta otra vez.';
-      const to = /foto/i.test(msg) && S.photoCheck ? 'fotos' : /nombre|whatsapp|correo/i.test(msg) ? 'datos' : null;
+      const to = r.verify ? 'datos' : /foto/i.test(msg) && S.photoCheck ? 'fotos' : /nombre|whatsapp|correo/i.test(msg) ? 'datos' : null;
       patch({ busy: false, err: msg, ...(to ? { step: to, dir: -1 } : {}) });
     }
   };
 
   // ---------- validation, one step at a time ----------
   const f = S.form;
-  const delivery = f.delivery || S.delivery[0] || '';
-  const ship = delivery.toLowerCase().includes('env');
   const upd = (k) => (e) => patch({ form: { ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }, err: '' });
-  const uploading = S.uploading.front || S.uploading.back;
-  const next = () => {
-    const order = flow(S.photoCheck);
+  const uploading = S.uploading.front;
+  const next = async () => {
+    const order = flow(S);
     const i = order.indexOf(S.step);
     let miss = '';
-    if (S.step === 'datos') miss = f.name.trim().length < 3 ? 'Escribe tu nombre completo.' : !PHONE_OK(f.phone) ? 'Escribe un número de WhatsApp válido.' : !EMAIL_OK(f.email.trim()) ? 'Revisa tu correo.' : '';
-    if (S.step === 'entrega') miss = ship && f.address.trim().length < 8 ? 'Escribe la dirección de entrega.' : '';
-    if (S.step === 'fotos') miss = uploading ? 'Espera a que terminen de subir.' : !(S.photos.front && S.photos.back) ? 'Sube la foto del frente y del reverso.' : '';
+    if (S.step === 'datos') miss = f.name.trim().length < 3 ? 'Escribe tu nombre completo.' : !PHONE_OK(f.phone) ? 'Escribe un número de WhatsApp válido.' : !EMAIL_OK(f.email.trim()) ? 'Escribe tu correo: ahí te avisamos cuándo retirar tu premio.' : '';
+    if (S.step === 'fotos') miss = uploading ? 'Espera a que termine de subir.' : !S.photos.front ? 'Sube la foto del frente de tu tarjeta.' : '';
     if (S.step === 'confirmar') miss = !f.consent ? 'Marca la casilla para aceptar.' : '';
-    if (miss) return patch({ err: miss });
+    if (miss) {
+      sfx('error');
+      return patch({ err: miss });
+    }
+    if (S.step === 'datos' && S.mail) {
+      const email = f.email.trim().toLowerCase();
+      if (S.user === email) return go(order[order.indexOf('verificar') + 1]);
+      if (await sendOtp(email, false)) go('verificar');
+      return undefined;
+    }
     if (S.step === 'confirmar') return claim();
-    go(order[i + 1]);
+    return go(order[i + 1]);
   };
   const enter = (e) => {
     e.preventDefault();
@@ -215,7 +360,7 @@ export default function App({ cfg }) {
   };
 
   // ---------- screens ----------
-  const ar = (c) => ({ '--ar': (c.card.trimW / c.card.trimH).toFixed(4) });
+  const ar = (c) => ({ '--ar': (c.ar || c.card.trimW / c.card.trimH).toFixed(4) });
   const prizeVisual = S.card ? (
     <div className="cardbox" style={ar(S.card)}>
       <Holo card={S.card} img={S.img} />
@@ -226,14 +371,21 @@ export default function App({ cfg }) {
       {S.err}
     </p>
   ) : null;
+  const pickup = pickupLines(S.pickup);
 
   let screen = null;
   if (S.step === 'closed') {
     screen = (
-      <Step>
+      <Step
+        actions={
+          <button className="btn line" type="button" onClick={openAccount}>
+            Ver mis canjes
+          </button>
+        }
+      >
         <BlurText tag="h1" className="display h1" text="La campaña de canje terminó" animateBy="words" trigger="load" delay={90} />
         <motion.p className="lead" {...fade(2)}>
-          Gracias a todos los que reclamaron su premio.
+          Gracias a todos los que reclamaron su premio. Si ya canjeaste, aquí puedes ver cómo va tu entrega.
         </motion.p>
       </Step>
     );
@@ -245,21 +397,27 @@ export default function App({ cfg }) {
       </Step>
     );
   } else if (S.step === 'code') {
+    const ready = S.code.replace(/[^0-9A-Z]/gi, '').length === 12;
     screen = (
       <Step
         className="step--code"
         visual={<Sample assets={cfg.assets} />}
         actions={
-          <button className="btn" type="submit" form="code-form" disabled={S.busy || S.code.replace(/[^0-9A-Z]/gi, '').length < 12}>
-            {S.busy ? 'Revisando…' : 'Revisar código'}
-          </button>
+          <>
+            <button className="btn" type="submit" form="code-form" disabled={S.busy || !ready}>
+              {S.busy ? 'Revisando…' : 'Revisar código'}
+            </button>
+            <button className="linkbtn" type="button" onClick={openAccount}>
+              ¿Ya canjeaste? Ver mis canjes
+            </button>
+          </>
         }
       >
         <BlurText tag="h1" className="display h1" text="Canjea tu tarjeta" animateBy="words" trigger="load" delay={90} />
         <motion.p className="lead" {...fade(2)}>
-          Escribe el código de tu Redemption Card.
+          Escanea tu Redemption Card o escribe el código.
         </motion.p>
-        <motion.form id="code-form" autoComplete="off" onSubmit={(e) => (e.preventDefault(), check(S.code))} {...fade(3)}>
+        <motion.form id="code-form" className="codeform" autoComplete="off" onSubmit={(e) => (e.preventDefault(), check(S.code))} {...fade(3)}>
           <motion.input
             key={S.err || 'ok'}
             animate={S.err ? { x: [0, -9, 9, -6, 6, -2, 0] } : { x: 0 }}
@@ -273,10 +431,17 @@ export default function App({ cfg }) {
             maxLength={14}
             placeholder="XXXX-XXXX-XXXX"
             value={S.code}
-            onChange={(e) => patch({ code: shape(e.target.value), err: '' })}
+            onChange={(e) => {
+              const v = shape(e.target.value);
+              if (v.length > S.code.length) sfx('tick');
+              patch({ code: v, err: '', scanPhoto: null });
+            }}
             aria-label="Código de canje"
             aria-invalid={Boolean(S.err)}
           />
+          <button type="button" className="scanbtn" onClick={() => (sfx('tap'), patch({ scanning: true, err: '' }))} aria-label="Escanear la tarjeta con la cámara">
+            <CamIcon />
+          </button>
         </motion.form>
         {errLine}
       </Step>
@@ -291,7 +456,7 @@ export default function App({ cfg }) {
           S.shown ? (
             <motion.div {...fade(3)}>
               {S.taken ? (
-                <button className="btn line" type="button" onClick={() => go('code', { code: '', card: null })}>
+                <button className="btn line" type="button" onClick={() => go('code', { code: '', card: null, scanPhoto: null })}>
                   Probar otro código
                 </button>
               ) : (
@@ -328,7 +493,15 @@ export default function App({ cfg }) {
     );
   } else if (S.step === 'datos' && S.card) {
     screen = (
-      <Step visual={prizeVisual} mobileVisual={false} actions={<button className="btn" type="submit" form="step-form">Siguiente</button>}>
+      <Step
+        visual={prizeVisual}
+        mobileVisual={false}
+        actions={
+          <button className="btn" type="submit" form="step-form" disabled={S.busy}>
+            {S.busy ? 'Enviando código…' : 'Siguiente'}
+          </button>
+        }
+      >
         <FormHead S={S} title="¿A quién se lo entregamos?" onBack={back} />
         <form id="step-form" className="fields" onSubmit={enter} noValidate>
           <label className="f">
@@ -340,29 +513,35 @@ export default function App({ cfg }) {
             <input name="phone" maxLength={30} inputMode="tel" autoComplete="tel" placeholder="+507 6000-0000" value={f.phone} onChange={upd('phone')} />
           </label>
           <label className="f">
-            Correo (opcional)
+            Correo
             <input name="email" type="email" maxLength={120} autoComplete="email" value={f.email} onChange={upd('email')} />
+            <small className="hint">{S.mail ? (S.user && S.user === f.email.trim().toLowerCase() ? 'Correo ya verificado.' : 'Te enviamos un código para confirmarlo. Con él ves tu canje cuando quieras.') : 'Ahí te avisamos cuándo retirar tu premio.'}</small>
           </label>
         </form>
         {errLine}
       </Step>
     );
-  } else if (S.step === 'entrega' && S.card) {
+  } else if (S.step === 'verificar' && S.card) {
+    const email = f.email.trim().toLowerCase();
+    const wait = Math.max(0, 40 - Math.floor((Date.now() - S.sentAt) / 1000));
     screen = (
-      <Step visual={prizeVisual} mobileVisual={false} actions={<button className="btn" type="submit" form="step-form">Siguiente</button>}>
-        <FormHead S={S} title="¿Cómo te lo entregamos?" onBack={back} />
-        <form id="step-form" className="fields" onSubmit={enter} noValidate>
-          {S.delivery.map((d) => (
-            <label key={d} className={`opt${d === delivery ? ' on' : ''}`}>
-              <input type="radio" name="delivery" value={d} checked={d === delivery} onChange={() => patch({ form: { ...f, delivery: d }, err: '' })} /> {d}
-            </label>
-          ))}
-          {ship ? (
-            <label className="f">
-              Dirección
-              <textarea name="address" maxLength={300} value={f.address} onChange={upd('address')} placeholder="Corregimiento, calle, casa o edificio" />
-            </label>
-          ) : null}
+      <Step
+        visual={prizeVisual}
+        mobileVisual={false}
+        actions={
+          <button className="btn" type="submit" form="step-form" disabled={S.busy || S.otp.length !== 6}>
+            {S.busy ? 'Revisando…' : 'Confirmar'}
+          </button>
+        }
+      >
+        <FormHead S={S} title="Revisa tu correo" onBack={back} />
+        <form id="step-form" className="fields" onSubmit={(e) => (e.preventDefault(), verify(email, S.otp, false))} noValidate>
+          <p className="note">
+            Te enviamos un código de 6 números a <b>{email}</b>. Si no lo ves, revisa en Promociones o Spam.
+          </p>
+          <OtpInput value={S.otp} onChange={(v) => patch({ otp: v, err: '' })} onFull={(v) => verify(email, v, false)} />
+          {S.devCode ? <p className="note">Vista previa sin correo configurado · código: {S.devCode}</p> : null}
+          <Resend wait={wait} onResend={() => sendOtp(email, false)} />
         </form>
         {errLine}
       </Step>
@@ -374,24 +553,28 @@ export default function App({ cfg }) {
         mobileVisual={false}
         actions={
           <button className="btn" type="submit" form="step-form" disabled={uploading}>
-            {uploading ? 'Subiendo fotos…' : 'Siguiente'}
+            {uploading ? 'Subiendo foto…' : 'Siguiente'}
           </button>
         }
       >
-        <FormHead S={S} title="Fotos de tu tarjeta" onBack={back} />
+        <FormHead S={S} title="Foto de tu tarjeta" onBack={back} />
         <form id="step-form" className="fields" onSubmit={enter} noValidate>
-          <p className="note">Frente y reverso de tu Redemption Card. Que se lea bien el código.</p>
-          <div className="photos">
-            {[
-              ['front', 'Frente'],
-              ['back', 'Reverso']
-            ].map(([side, title]) => (
-              <label key={side} className={`ph${S.photos[side] ? ' ok' : ''}`}>
-                {S.previews[side] ? <img src={S.previews[side]} alt="" /> : <span>+ {title}</span>}
-                {S.uploading[side] ? <em>Subiendo…</em> : S.photos[side] ? <i>✓</i> : null}
-                <input type="file" accept="image/*" capture="environment" aria-label={`Foto del ${title.toLowerCase()}`} onChange={(e) => photo(side, e.target.files[0])} />
-              </label>
-            ))}
+          <p className="note">{S.photos.front && S.scanPhoto ? 'Usamos la foto de cuando la escaneaste. Si quieres, tómala otra vez.' : 'El frente de tu Redemption Card, que se lea bien el código.'}</p>
+          <div className="photos one">
+            <label className={`ph${S.photos.front ? ' ok' : ''}`}>
+              {S.previews.front ? <img src={S.previews.front} alt="" /> : <span>+ Foto del frente</span>}
+              {S.uploading.front ? <em>Subiendo…</em> : S.photos.front ? <i>✓</i> : null}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                aria-label="Foto del frente"
+                onChange={(e) => {
+                  sfx('shutter');
+                  photo('front', e.target.files[0], S.code);
+                }}
+              />
+            </label>
           </div>
         </form>
         {errLine}
@@ -420,10 +603,14 @@ export default function App({ cfg }) {
               <dd>{f.phone}</dd>
             </div>
             <div>
+              <dt>Correo</dt>
+              <dd>{f.email}</dd>
+            </div>
+            <div>
               <dt>Entrega</dt>
               <dd>
-                {delivery}
-                {ship && f.address ? ` · ${f.address}` : ''}
+                Retiro en persona
+                {pickup.length ? <small className="pick">{pickup.join(' · ')}</small> : null}
               </dd>
             </div>
           </dl>
@@ -445,9 +632,15 @@ export default function App({ cfg }) {
             <button className="btn" type="button" onClick={() => shareOrDownload({ kind: 'story', ...share })}>
               Compartir
             </button>
-            <button className="btn line" type="button" onClick={() => shareOrDownload({ kind: 'story', ...share }, true)}>
-              Descargar imagen
-            </button>
+            {S.mail && !S.result.test ? (
+              <button className="btn line" type="button" onClick={openAccount}>
+                Ver el estado de mi canje
+              </button>
+            ) : (
+              <button className="btn line" type="button" onClick={() => shareOrDownload({ kind: 'story', ...share }, true)}>
+                Descargar imagen
+              </button>
+            )}
           </motion.div>
         }
       >
@@ -459,22 +652,112 @@ export default function App({ cfg }) {
         </p>
         <BlurText tag="h2" className="display h2" text="¡Listo!" animateBy="words" trigger="load" delay={100} />
         <motion.p className="lead" {...fade(2)}>
-          {S.result.test ? 'Fue con el código de prueba: no se registró nada ni se guardaron datos.' : 'Te escribimos por WhatsApp para coordinar la entrega.'}
+          {S.result.test
+            ? 'Fue con el código de prueba: no se registró nada ni se guardaron datos.'
+            : `Retiro en persona. ${S.pickup && S.pickup.from ? `Tu premio estará listo desde el ${dmy(S.pickup.from)}.` : 'Te avisamos cuando esté listo para retirar.'} Te escribimos por WhatsApp${S.mail ? ' y por correo' : ''}.`}
         </motion.p>
+      </Step>
+    );
+  } else if (S.step === 'cuenta') {
+    const a = S.acct;
+    const wait = Math.max(0, 40 - Math.floor((Date.now() - S.sentAt) / 1000));
+    screen = (
+      <Step
+        actions={
+          a.sent ? (
+            <button className="btn" type="submit" form="acct-form" disabled={S.busy || a.otp.length !== 6}>
+              {S.busy ? 'Revisando…' : 'Entrar'}
+            </button>
+          ) : (
+            <button className="btn" type="submit" form="acct-form" disabled={S.busy || !EMAIL_OK(a.email.trim())}>
+              {S.busy ? 'Enviando…' : 'Enviarme un código'}
+            </button>
+          )
+        }
+      >
+        <div className="formhead">
+          <button type="button" className="back" onClick={back}>
+            ← Atrás
+          </button>
+        </div>
+        <BlurText tag="h2" className="display h2" text="Mis canjes" animateBy="words" trigger="load" delay={70} />
+        <form
+          id="acct-form"
+          className="fields"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (a.sent) verify(a.email.trim().toLowerCase(), a.otp, true);
+            else sendOtp(a.email.trim().toLowerCase(), true);
+          }}
+        >
+          {a.sent ? (
+            <>
+              <p className="note">
+                Escribe el código que te enviamos a <b>{a.email}</b>.
+              </p>
+              <OtpInput value={a.otp} onChange={(v) => patch((s) => ({ acct: { ...s.acct, otp: v }, err: '' }))} onFull={(v) => verify(a.email.trim().toLowerCase(), v, true)} />
+              {a.devCode ? <p className="note">Vista previa sin correo configurado · código: {a.devCode}</p> : null}
+              <Resend wait={wait} onResend={() => sendOtp(a.email.trim().toLowerCase(), true)} />
+              <button type="button" className="linkbtn left" onClick={() => patch((s) => ({ acct: { ...s.acct, sent: false, otp: '' }, err: '' }))}>
+                Usar otro correo
+              </button>
+            </>
+          ) : (
+            <label className="f">
+              El correo con el que canjeaste
+              <input name="email" type="email" maxLength={120} autoComplete="email" value={a.email} onChange={(e) => patch((s) => ({ acct: { ...s.acct, email: e.target.value }, err: '' }))} />
+            </label>
+          )}
+        </form>
+        {errLine}
+      </Step>
+    );
+  } else if (S.step === 'mis') {
+    const a = S.acct;
+    screen = (
+      <Step
+        className="step--mis"
+        actions={
+          <button
+            className="btn line"
+            type="button"
+            onClick={async () => {
+              await api('logout', {});
+              patch({ user: null });
+              go('code', { code: '', card: null });
+            }}
+          >
+            Salir
+          </button>
+        }
+      >
+        <div className="formhead">
+          <button type="button" className="back" onClick={() => go('code', { code: '', card: null })}>
+            ← Canjear otro código
+          </button>
+        </div>
+        <BlurText tag="h2" className="display h2" text="Mis canjes" animateBy="words" trigger="load" delay={70} />
+        <p className="note">{a.email}</p>
+        <div className="claims">
+          {a.claims && a.claims.length ? a.claims.map((c) => <ClaimCard key={c.no} c={c} pickup={S.pickup} assets={cfg.assets} />) : <p className="lead">Todavía no tienes canjes con este correo.</p>}
+        </div>
       </Step>
     );
   }
 
-  const order = flow(S.photoCheck);
+  const order = flow(S);
   const at = order.indexOf(S.step);
   const progress = at < 0 ? 0 : at / (order.length - 1);
 
   return (
     <div className="app">
       <AnimatePresence>{S.step === 'loading' ? <PackLoader key="pk" assets={cfg.assets} onDone={afterLoader} /> : null}</AnimatePresence>
+      <AnimatePresence>{S.scanning ? <Scanner key="sc" onDone={onScanned} onClose={() => patch({ scanning: false })} /> : null}</AnimatePresence>
       <header className="top">
         <img src="/img/logo-white.png" alt="Chacalde" />
         <span>Mystery Pack</span>
+        <SoundToggle />
       </header>
       <div className="bar" aria-hidden="true">
         <motion.i initial={false} animate={{ scaleX: progress }} transition={{ duration: 0.5, ease: EASE }} />
@@ -501,14 +784,105 @@ export default function App({ cfg }) {
   );
 }
 
-function DoneCard({ S }) {
-  const [slam, setSlam] = useState(false);
+/** Six boxes for the email code; fills by itself from the keyboard's suggestion (one-time-code). */
+function OtpInput({ value, onChange, onFull }) {
+  const ref = useRef(null);
   useEffect(() => {
-    const t = setTimeout(() => setSlam(true), 450);
+    const t = setTimeout(() => ref.current && ref.current.focus(), 350);
     return () => clearTimeout(t);
   }, []);
   return (
-    <div className="cardbox" style={{ '--ar': (S.card.card.trimW / S.card.card.trimH).toFixed(4) }}>
+    <label className="otp">
+      <input
+        ref={ref}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        pattern="[0-9]*"
+        maxLength={6}
+        value={value}
+        aria-label="Código de 6 números"
+        onChange={(e) => {
+          const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+          if (v.length > value.length) sfx('tick');
+          onChange(v);
+          if (v.length === 6) onFull(v);
+        }}
+      />
+      {Array.from({ length: 6 }, (_, i) => (
+        <span key={i} className={i === value.length ? 'cur' : ''}>
+          {value[i] || ''}
+        </span>
+      ))}
+    </label>
+  );
+}
+
+function Resend({ wait, onResend }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return undefined;
+    const t = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, [wait]);
+  return wait > 0 ? (
+    <p className="note">Puedes pedir otro código en {wait} s.</p>
+  ) : (
+    <button type="button" className="linkbtn left" onClick={onResend}>
+      Enviarme otro código
+    </button>
+  );
+}
+
+/** One claim in "Mis canjes": the prize and where it is (received → approved → ready → delivered). */
+function ClaimCard({ c, pickup, assets }) {
+  const card = c.card || {};
+  const [label, line] = STATUS[c.status] || [c.status, ''];
+  const at = ORDER.indexOf(c.status);
+  const img = card.prize ? `${assets}/art/${card.prize}` : null;
+  const lines = c.status === 'approved' || c.status === 'prepared' || c.status === 'pending' ? pickupLines(pickup) : [];
+  return (
+    <div className="claim">
+      {img ? <img src={img} alt="" /> : <div className="claim-ph" style={{ background: card.color || '#333' }} />}
+      <div>
+        <p className="lbl">
+          Canje {c.no} · {new Date(c.at).toLocaleDateString('es-PA')}
+        </p>
+        <b>{card.name || 'Premio'}</b>
+        <small>
+          {card.variant} · N° {card.n && card.total ? num(card) : ''}
+        </small>
+        <p className={`st st-${c.status}`}>
+          {label}
+          <span> · {line}</span>
+        </p>
+        {c.status !== 'rejected' ? (
+          <ol className="steps" aria-label="Avance">
+            {ORDER.map((k, i) => (
+              <li key={k} className={i <= at ? 'on' : ''}>
+                {STATUS[k][0]}
+              </li>
+            ))}
+          </ol>
+        ) : null}
+        {lines.length ? <p className="note">{lines.join(' · ')}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function DoneCard({ S }) {
+  const [slam, setSlam] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSlam(true);
+      sfx('stamp');
+      buzz(50);
+      sfx('chime', { delay: 0.35 });
+    }, 450);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="cardbox" style={{ '--ar': (S.card.ar || S.card.card.trimW / S.card.card.trimH).toFixed(4) }}>
       <Holo card={S.card} img={S.img} stamp={slam ? <div className="stamp">CANJEADO</div> : null} />
       {slam ? <Burst seed={7} count={30} /> : null}
     </div>

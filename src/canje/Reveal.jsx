@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion, useSpring, useTransform } from 'motion/react';
 import Holo from './Holo.jsx';
+import { buzz, sfx } from './sound.js';
 
 const COLORS = ['#ffffff', '#ff4fd8', '#4ff8ff', '#fff64f', '#7a5cff', '#ff3b3b', '#d9dde3'];
 
 /** A burst of confetti from the middle of the card. */
-export function Burst({ count = 26, seed = 1 }) {
+export function Burst({ count = 26, seed = 1, spread = 1 }) {
   const bits = useMemo(() => {
     let s = seed * 9301 + 49297;
     const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
     return Array.from({ length: count }, (_, i) => {
       const a = rnd() * Math.PI * 2;
-      const d = 90 + rnd() * 150;
+      const d = (90 + rnd() * 150) * spread;
       return { i, x: Math.cos(a) * d, y: Math.sin(a) * d - 50, r: rnd() * 540 - 270, w: 5 + rnd() * 7, h: 9 + rnd() * 10, c: COLORS[i % COLORS.length], delay: rnd() * 0.12 };
     });
   }, [count, seed]);
@@ -50,24 +51,33 @@ export default function Reveal({ card, img, assets, taken, onShown }) {
       shownRef.current?.();
       return undefined;
     }
+    sfx('riser');
     const t1 = setTimeout(() => {
       setPhase('flip');
       rot.set(180);
+      sfx('whoosh');
     }, 1000);
     const t2 = setTimeout(() => {
       setPhase('shown');
+      if (!taken) {
+        sfx('fanfare');
+        buzz([40, 60, 40, 60, 80]);
+      } else sfx('stamp');
       shownRef.current?.();
     }, 1450);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [reduce, rot]);
+  }, [reduce, rot, taken]);
 
-  const ar = (card.card.trimW / card.card.trimH).toFixed(4);
+  const ar = (card.ar || card.card.trimW / card.card.trimH).toFixed(4);
+  const party = phase === 'shown' && !taken;
   return (
     <div className="rv">
-      <motion.div className="rv-rays" aria-hidden="true" animate={{ opacity: phase === 'shown' ? (taken ? 0.15 : 1) : 0.4, rotate: 360 }} transition={{ rotate: { duration: 24, repeat: Infinity, ease: 'linear' }, opacity: { duration: 0.5 } }} />
+      <motion.div className="rv-rays" aria-hidden="true" animate={{ opacity: phase === 'shown' ? (taken ? 0.15 : 1) : 0.4, rotate: 360, scale: party ? [1, 1.25, 1.1] : 1 }} transition={{ rotate: { duration: 24, repeat: Infinity, ease: 'linear' }, opacity: { duration: 0.5 }, scale: { duration: 0.8 } }} />
+      {party ? <motion.div className="rv-glow" aria-hidden="true" initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: [0, 1, 0.55], scale: [0.6, 1.2, 1] }} transition={{ duration: 0.9 }} /> : null}
+      {party ? <motion.div className="rv-flash" aria-hidden="true" initial={{ opacity: 0.9 }} animate={{ opacity: 0 }} transition={{ duration: 0.6 }} /> : null}
       <motion.div
         className="rv-card"
         style={{ '--ar': ar }}
@@ -83,7 +93,12 @@ export default function Reveal({ card, img, assets, taken, onShown }) {
             <Holo card={card} img={img} stamp={taken && phase === 'shown' ? <div className="stamp gray">YA CANJEADA</div> : null} />
           </motion.div>
         </motion.div>
-        {phase === 'shown' && !taken ? <Burst seed={3} /> : null}
+        {party ? (
+          <>
+            <Burst seed={3} count={34} />
+            <Burst seed={11} count={28} spread={1.5} />
+          </>
+        ) : null}
       </motion.div>
     </div>
   );

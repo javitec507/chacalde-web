@@ -7,7 +7,7 @@ import { useShine } from './shine.js';
 export default function Holo({ card, img, stamp = null, className = '' }) {
   const ref = useRef(null);
   useShine(ref);
-  const ar = (card.card.trimW / card.card.trimH).toFixed(4);
+  const ar = (card.ar || card.card.trimW / card.card.trimH).toFixed(4);
   return (
     <div ref={ref} className={`holo idle ${className}`} style={{ '--ar': ar }}>
       {img ? <img src={img} alt={`${card.name}, ${card.variant} ${num(card)}`} draggable="false" /> : null}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { sfx } from './sound.js';
 import { motion, useReducedMotion } from 'motion/react';
 
 // Crimped edge of a pack, as a clip-path polygon (teeth along the top or the bottom).
@@ -57,7 +58,13 @@ export default function PackLoader({ assets, onDone }) {
 
   const opened = phase !== 'in';
   return (
-    <motion.div className="pk" onClick={finish} role="status" aria-label="Abriendo tu Mystery Pack" animate={phase === 'out' ? { opacity: 0 } : { opacity: 1 }} transition={{ duration: 0.3 }}>
+    <motion.div
+      className="pk"
+      onClick={() => {
+        setTimeout(() => sfx('rip'), 90);
+        finish();
+      }}
+      role="status" aria-label="Abriendo tu Mystery Pack" animate={phase === 'out' ? { opacity: 0 } : { opacity: 1 }} transition={{ duration: 0.3 }}>
       <motion.div className="pk-rays" aria-hidden="true" animate={{ opacity: opened ? 0.9 : 0.25, rotate: 360 }} transition={{ rotate: { duration: 30, repeat: Infinity, ease: 'linear' }, opacity: { duration: 0.5 } }} />
       <motion.div className="pk-pack" initial={reduce ? false : { y: 50, opacity: 0, rotate: -6, scale: 0.9 }} animate={opened ? { y: 36, rotate: 0, scale: 0.96, opacity: 1 } : { y: 0, rotate: 0, opacity: 1, scale: 1 }} transition={{ type: 'spring', stiffness: 150, damping: 15 }}>
         <motion.span className="pk-card" aria-hidden="true" initial={false} animate={opened ? { y: '-58%', opacity: 1 } : { y: '6%', opacity: 0 }} transition={{ delay: opened ? 0.3 : 0, type: 'spring', stiffness: 90, damping: 14 }}>
