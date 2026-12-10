@@ -755,7 +755,7 @@ export default function App({ cfg }) {
       <AnimatePresence>{S.step === 'loading' ? <PackLoader key="pk" assets={cfg.assets} onDone={afterLoader} /> : null}</AnimatePresence>
       <AnimatePresence>{S.scanning ? <Scanner key="sc" onDone={onScanned} onClose={() => patch({ scanning: false })} /> : null}</AnimatePresence>
       <header className="top">
-        <a href="/" className="home" aria-label="Chacalde, inicio">
+        <a href="/" className="home" aria-label="Chacalde, ir al inicio">
           <img src="/img/logo-white.png" alt="Chacalde" />
         </a>
         <span>Mystery Pack</span>

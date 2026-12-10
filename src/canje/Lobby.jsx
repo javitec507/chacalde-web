@@ -232,7 +232,9 @@ export default function Lobby({ cfg }) {
     <div className="app lb">
       <AnimatePresence>{intro ? <Intro key="in" assets={cfg.assets} onEnter={entered} /> : null}</AnimatePresence>
       <header className="top">
-        <img src="/img/logo-white.png" alt="Chacalde" />
+        <a href="/" className="home" aria-label="Chacalde, ir al inicio">
+          <img src="/img/logo-white.png" alt="Chacalde" />
+        </a>
         <span>Inicio</span>
         <SoundToggle />
       </header>
