@@ -449,9 +449,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (BASE && (path === BASE || path.startsWith(`${BASE}/`))) return await handleAdmin(req, res, url, path.replace(/\/+$/, '') || '/');
     if (MP_BASE && (path === MP_BASE || path.startsWith(`${MP_BASE}/`))) return await handleMp(req, res, path.replace(/\/+$/, '') || '/');
-    // While the Mystery Pack campaign is on (or closed), the home page is the claim page.
+    // While the Mystery Pack campaign is on (or closed), the home page is a lobby: claim a card or get a certificate.
     // The certificate lives at /certificado (any unknown path is the certificate app anyway).
-    if (MP && path === '/' && (await MP.publicHandle(req, res, '/canje')) !== false) return;
+    if (MP && path === '/' && (await MP.publicHandle(req, res, '/canje', { lobby: true })) !== false) return;
     return serveStatic(req, res, path);
   } catch (e) {
     console.error(e);
