@@ -19,7 +19,7 @@ export function Header({ onBack }) {
   return (
     <header className="site-header">
       <div className="site-header__in">
-        <a className="brand" href="/certificado" aria-label="Chacalde, inicio del certificado">
+        <a className="brand" href="/" aria-label="Chacalde, ir al inicio">
           <img src="/img/logo-white.png" alt="Chacalde" width="95" height="34" />
           <span>
             Disque
@@ -61,9 +61,9 @@ export function Footer() {
         </a>
         <span className="site-footer__txt">Disque Consultorios Chacalde · chacalde.com</span>
         <nav aria-label="Pie de página">
-          <a className="navlink" href="/#como">Cómo funciona</a>
-          <a className="navlink" href="/#fotos">Fotos</a>
-          <a className="navlink" href="/#aviso">Letra pequeña</a>
+          <a className="navlink" href="/certificado#como">Cómo funciona</a>
+          <a className="navlink" href="/certificado#fotos">Fotos</a>
+          <a className="navlink" href="/certificado#aviso">Letra pequeña</a>
         </nav>
         <p className="site-footer__fine">Contenido de humor. Esta nota no es válida para ningún trámite.</p>
       </div>
