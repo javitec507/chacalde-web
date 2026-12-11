@@ -1,10 +1,11 @@
 // Mystery Pack: the console on its own secret path (/<MP_PATH>/...) and the public /canje page behind the campaign switch.
-import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, unlinkSync, readdirSync, statfsSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { MysteryPack } from './store.mjs';
 import { createNotify } from './notify.mjs';
+import { keyFrom } from '../vault.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const STATIC = {
@@ -52,16 +53,22 @@ function readRaw(req, limit) {
   });
 }
 
-export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders, clientIp }) {
+export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders, clientIp, vault = null, adminOrigin = '' }) {
   const mp = new MysteryPack(join(dataDir, 'mp'));
   const claimsDir = join(mp.dir, 'claims');
   mkdirSync(claimsDir, { recursive: true });
-  const notify = createNotify(mp.dir);
-  const origin = (req) => `${String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http'}://${req.headers.host}`;
-  const secure = (req) => String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+  const notify = createNotify(mp.dir, { vault });
+  // Links that leave the server (emails, Telegram) always point to the real site, whatever Host a request claims.
+  const PROD = process.env.NODE_ENV === 'production';
+  const origin = (req) => (PROD && adminOrigin ? adminOrigin : `${String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http'}://${req.headers.host}`);
+  const secure = (req) => (PROD ? true : String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
 
   // ---------- the person's account: email + one-time code, then a signed cookie (180 days) ----------
-  const USER_KEY = mp.secret('user.key');
+  const uk = keyFrom('MP_USER_KEY', mp.dir, 'user.key');
+  const USER_KEY = uk.key;
+  if (uk.file) unlinkSync(uk.file); // the key now lives in Coolify (people sign in to "Mis canjes" again)
+  mp.keySource.MP_USER_KEY = uk.from;
+  mp.keySource.DATA_KEY = vault ? vault.from : 'file';
   const userSig = (email, exp) => createHmac('sha256', USER_KEY).update(`u:${email}:${exp}`).digest('base64url');
   const cleanEmail = (e) => String(e || '').trim().toLowerCase().slice(0, 120);
   const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
@@ -80,13 +87,18 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
     return `chx_u=${Buffer.from(email).toString('base64url')}.${exp}.${userSig(email, exp)}; Path=/; Max-Age=${180 * 86400}; HttpOnly; SameSite=Lax${secure(req) ? '; Secure' : ''}`;
   }
   const otps = new Map(); // email → { hash, exp, tries, sent }
+  const mailDown = new Map(); // email → when its sign-in code could not be sent (claim may go on unverified)
+  const verifies = new Map(); // email → { n, since }: wrong-code attempts per address, from any IP
   const otpHash = (email, code) => createHmac('sha256', USER_KEY).update(`otp:${email}:${code}`).digest();
   setInterval(() => {
     const t = Date.now();
     for (const [k, o] of otps) if (o.exp < t) otps.delete(k);
+    for (const [k, d] of mailDown) if (t - d > 3600_000) mailDown.delete(k);
+    for (const [k, v] of verifies) if (t - v.since > 3600_000) verifies.delete(k);
   }, 600_000).unref();
   const pickup = () => mp.data.settings.pickup;
-  // Personal data of old claims goes away by itself (90 days after delivery).
+  // Personal data of old claims goes away by itself (90 days after delivery, or after the edition ends).
+  // Photos nobody claimed with (the person never finished) go after 24 hours.
   const purge = () => {
     for (const f of mp.purge(90)) {
       try {
@@ -95,9 +107,36 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
         /* already gone */
       }
     }
+    try {
+      const used = new Set(Object.values(mp.data.claims).flatMap((c) => [c.photos && c.photos.front, c.photos && c.photos.back]).filter(Boolean));
+      const cut = Date.now() - 24 * 3600_000;
+      let n = 0;
+      for (const f of readdirSync(claimsDir)) {
+        if (!/^[a-f0-9]{24}\.jpg$/.test(f) || used.has(f)) continue;
+        const p = join(claimsDir, f);
+        if (statSync(p).mtimeMs > cut) continue;
+        unlinkSync(p);
+        n += 1;
+      }
+      if (n) {
+        mp.log('sistema', `Fotos sin canje borradas: ${n} (subidas hace más de 24 h sin terminar el canje)`);
+        mp.save();
+      }
+    } catch (e) {
+      console.error(`mp fotos: ${e.message}`);
+    }
   };
   purge();
-  setInterval(purge, 12 * 3600_000).unref();
+  setInterval(purge, 6 * 3600_000).unref();
+  // Free space on the data disk (photos stop before the disk fills up).
+  const diskFree = () => {
+    try {
+      const s = statfsSync(claimsDir);
+      return s.bavail * s.bsize;
+    } catch {
+      return Infinity;
+    }
+  };
   // Rate limits for the public page, per client IP.
   const hits = new Map();
   const tooMany = (req, kind, max, windowMs) => {
@@ -124,7 +163,15 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
   };
   const json = (res, status, body) =>
     send(res, status, JSON.stringify(body), { ...headers, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  const fail = (res, e, status = 400) => json(res, status, { error: e.message || String(e) });
+  // Our own messages (validation, rules) go to the console as they are; unexpected failures stay in the log.
+  const fail = (res, e, status = 400) => {
+    const system = e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError || (e && typeof e.code === 'string' && /^E[A-Z]/.test(e.code));
+    if (system) {
+      console.error('mp console:', e);
+      return json(res, 500, { error: 'No se pudo completar la operación. Intenta otra vez.' });
+    }
+    return json(res, status, { error: e.message || String(e) });
+  };
 
   function consoleHtml(me) {
     const cfg = { base, user: me.user, owner: me.owner };
@@ -188,6 +235,12 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       } catch (e) {
         otps.delete(email);
         console.error(`mp otp: ${e.message}`);
+        // Emergency exit, claims only: if the email service is down, the claim goes on unverified (the card's
+        // code is the real proof) and the team confirms by WhatsApp. "Mis canjes" never opens without the code.
+        if (b.purpose === 'claim') {
+          mailDown.set(email, Date.now());
+          return out(200, { sent: false, fallback: true });
+        }
         return out(502, { error: 'No pudimos enviar el correo. Revisa que esté bien escrito o prueba en un rato.' });
       }
     }
@@ -200,6 +253,9 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
         return out(400, { error: e.message });
       }
       const email = cleanEmail(b.email);
+      let vv = verifies.get(email);
+      if (!vv || Date.now() - vv.since > 3600_000) verifies.set(email, (vv = { n: 0, since: Date.now() }));
+      if (!preview && ++vv.n > 20) return out(429, { error: 'Demasiados intentos para ese correo. Espera un rato.' });
       const o = otps.get(email);
       if (!o || o.exp < Date.now()) return out(400, { error: 'El código venció. Pide uno nuevo.' });
       o.tries += 1;
@@ -226,7 +282,9 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       const card = test ? null : mp.findByCode(req.headers['x-code']);
       if (!test && (!card || card.status !== 'available')) return out(400, { error: 'Primero revisa un código válido.' });
       if (String(req.headers['content-type'] || '').split(';')[0] !== 'image/jpeg') return out(400, { error: 'La foto debe ser JPG.' });
-      const buf = await readRaw(req, 4 * 1024 * 1024);
+      if (!preview && diskFree() < 500 * 1024 * 1024) return out(507, { error: 'No pudimos guardar la foto ahora. Prueba más tarde.' });
+      if (Number(req.headers['content-length'] || 0) > 1.5 * 1024 * 1024) return out(413, { error: 'La foto pesa demasiado. Prueba con otra.' });
+      const buf = await readRaw(req, 1.5 * 1024 * 1024);
       if (!buf || buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) return out(400, { error: 'No pudimos leer esa foto. Prueba con otra.' });
       if (preview || test) return out(200, { photo: 'preview.jpg' });
       const name = `${randomBytes(12).toString('hex')}.jpg`;
@@ -244,7 +302,9 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       const user = userOf(req);
       b.email = cleanEmail(b.email);
       b.emailVerified = Boolean(user && user === b.email);
-      if ((notify.mailOn() || preview) && !b.emailVerified) return out(400, { error: 'Verifica tu correo con el código que te enviamos.', verify: true });
+      const down = mailDown.get(b.email);
+      const unverifiedOk = down && Date.now() - down < 30 * 60_000;
+      if ((notify.mailOn() || preview) && !b.emailVerified && !unverifiedOk) return out(400, { error: 'Verifica tu correo con el código que te enviamos.', verify: true });
       if (testOk(b.code)) {
         try {
           const r = mp.testClaim(b, { front: b.photos?.front ? 'test' : null, back: null });
@@ -341,6 +401,9 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
         if (!a) return send(res, 404, 'Not Found', headers);
         return send(res, 200, a.buf, { ...headers, 'Content-Type': a.type, 'Cache-Control': 'private, max-age=300' });
       }
+      // Roles: the owner does everything; the team only handles claims (no codes, settings, designs or previews).
+      const teamOk = sub === '/' || sub.startsWith('/static/') || sub.startsWith('/claim-photo/') || sub.startsWith('/file/') || sub === '/api/state' || sub === '/api/claim';
+      if (!me.owner && !teamOk) return sub.startsWith('/api/') ? json(res, 403, { error: 'Tu usuario solo puede gestionar canjes.' }) : send(res, 404, 'Not Found', headers);
       if (sub === '/canje') {
         return send(res, 200, canjeHtml({ api: `${base}/canje-api`, assets: `${base}/canje-s`, preview: true, closed: false }), { ...headers, 'Content-Security-Policy': CANJE_CSP, 'Content-Type': 'text/html; charset=utf-8' });
       }
@@ -360,7 +423,7 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
       }
       if (!sub.startsWith('/api/')) return send(res, 404, 'Not Found', headers);
       const action = sub.slice('/api/'.length);
-      const view = () => ({ ...mp.view(), notify: me.owner ? { telegram: notify.telegramView(), mail: notify.mailView() } : null });
+      const view = () => (me.owner ? { ...mp.view(), notify: { telegram: notify.telegramView(), mail: notify.mailView() }, security: { ...mp.keySource } } : { ...mp.teamView(), notify: null });
       if (req.method === 'GET' && action === 'state') return json(res, 200, { ...view(), me });
       if (req.method !== 'POST') return send(res, 405, 'Method Not Allowed', { ...headers, Allow: 'GET, POST' });
       if (!sameSite(req)) return send(res, 403, 'Forbidden', headers);
@@ -478,7 +541,8 @@ export function createMp({ dataDir, base, send, sameSite, headers, publicHeaders
             return json(res, 200, { codes: mp.demoCodes(by) });
           case 'codes-regen': {
             if (!me.owner) throw new Error('Solo el dueño puede regenerar los códigos.');
-            const n = mp.regenerateCodes(by);
+            const b = await body(req);
+            const n = mp.regenerateCodes(by, { force: b.force === true && b.confirm === 'REGENERAR' });
             return json(res, 200, { ...view(), regenerated: n });
           }
           default:

@@ -1,9 +1,10 @@
 // Mystery Pack: redemption cards. Edition, campaign switch, designs, variants, numbered cards and codes.
 // One JSON file in /data/mp (written atomically) plus the uploaded art in /data/mp/files.
 // Codes: shown in full only to the panel for print exports; looked up by HMAC, stored encrypted.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt } from 'node:crypto';
+import { keyFrom } from '../vault.mjs';
 
 export const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // 31 symbols: no 0/O, 1/I/L
 // 12 symbols, every one random (no prefix, no check digit), printed as XXXX-XXXX-XXXX.
@@ -37,8 +38,13 @@ export class MysteryPack {
     this.file = join(dir, 'db.json');
     this.files = join(dir, 'files');
     mkdirSync(this.files, { recursive: true });
-    this.key = this.secret('code.key');
-    this.pepper = this.secret('code.pepper');
+    // Code keys: MP_CODE_KEY / MP_CODE_PEPPER in Coolify (outside the /data volume), else files in /data/mp.
+    // When the env keys arrive, every code is re-encrypted with them once and the files are deleted.
+    const ck = keyFrom('MP_CODE_KEY', dir, 'code.key');
+    const cp = keyFrom('MP_CODE_PEPPER', dir, 'code.pepper');
+    this.key = ck.key;
+    this.pepper = cp.key;
+    this.keySource = { MP_CODE_KEY: ck.from, MP_CODE_PEPPER: cp.from };
     this.data = {
       v: 1,
       settings: {
@@ -73,6 +79,8 @@ export class MysteryPack {
     } catch (e) {
       if (e.code !== 'ENOENT') console.error(`mp: no se pudo leer ${this.file}: ${e.message}`);
     }
+    if (ck.old || cp.old) this.rekey(ck, cp);
+    else this.checkKeys();
     // The test code: never used up, never saves anything. Works in the console preview; on the public page only if the owner allows it.
     if (!this.data.test || !this.data.test.enc || this.decrypt(this.data.test.enc).length !== CORE) {
       const core = this.newCore();
@@ -82,6 +90,44 @@ export class MysteryPack {
       } catch {
         /* read-only data dir: the code changes on restart */
       }
+    }
+  }
+
+  /** Every stored code (cards, demos, test), re-encrypted and re-hashed with the keys now in use. */
+  rekey(ck, cp) {
+    const oldKey = ck.old || ck.key;
+    const dec = (enc) => {
+      for (const k of [oldKey, this.key]) {
+        try {
+          return this.decrypt(enc, k);
+        } catch {
+          /* try the other key */
+        }
+      }
+      throw new Error('Ni la llave anterior ni MP_CODE_KEY abren los códigos guardados. No se cambió nada.');
+    };
+    const items = [...Object.values(this.data.cards), ...(this.data.test && this.data.test.enc ? [this.data.test] : [])];
+    const plain = items.map((c) => dec(c.codeEnc || c.enc)); // all or nothing
+    items.forEach((c, i) => {
+      const enc = this.encrypt(plain[i]);
+      const h = this.hash(plain[i]);
+      if (c === this.data.test) Object.assign(c, { enc, hash: h });
+      else Object.assign(c, { codeEnc: enc, codeHash: h });
+    });
+    this.log('sistema', `Llaves de los códigos movidas a Coolify (${items.length} códigos re-cifrados)`);
+    this.save();
+    for (const f of [ck.file, cp.file]) if (f) unlinkSync(f);
+    console.warn(`mp: ${items.length} códigos re-cifrados con MP_CODE_KEY/MP_CODE_PEPPER; archivos de llaves borrados de /data.`);
+  }
+
+  /** The keys in use must open the stored codes; if not, stop instead of serving wrong answers. */
+  checkKeys() {
+    const c = Object.values(this.data.cards)[0] || (this.data.test && this.data.test.enc ? { codeEnc: this.data.test.enc } : null);
+    if (!c) return;
+    try {
+      this.decrypt(c.codeEnc);
+    } catch {
+      throw new Error('MP_CODE_KEY no abre los códigos guardados (¿llave equivocada en Coolify?). La consola y el canje quedan apagados hasta corregirla.');
     }
   }
 
@@ -122,9 +168,9 @@ export class MysteryPack {
     return Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
   }
 
-  decrypt(b64) {
+  decrypt(b64, key = this.key) {
     const b = Buffer.from(b64, 'base64');
-    const d = createDecipheriv('aes-256-gcm', this.key, b.subarray(0, 12));
+    const d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12));
     d.setAuthTag(b.subarray(12, 28));
     return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
   }
@@ -467,22 +513,27 @@ export class MysteryPack {
     return n;
   }
 
-  /** New random codes for every card, only while nothing has left the server (no export, no claim). */
-  regenerateCodes(by) {
-    if (this.data.exports.length) throw new Error('Ya se exportaron códigos: no se pueden regenerar.');
+  /**
+   * New random codes for every card (and the demo cards and the test code). Normally only while nothing has
+   * left the server; force = the owner confirms no file with codes was printed or handed out (old files die).
+   */
+  regenerateCodes(by, { force = false } = {}) {
+    if (this.data.exports.length && !force) throw new Error('Ya se exportaron códigos: confirma que no se imprimió ni entregó nada para regenerarlos.');
     const cards = Object.values(this.data.cards).filter((c) => !c.demo);
     if (cards.some((c) => c.status !== 'available')) throw new Error('Hay cartas canjeadas: no se pueden regenerar los códigos.');
-    for (const c of cards) {
-      delete c.codeHash;
-    }
-    for (const c of cards) {
+    const all = Object.values(this.data.cards);
+    for (const c of all) delete c.codeHash;
+    for (const c of all) {
       const core = this.newCore();
       c.codeHash = this.hash(core);
       c.codeEnc = this.encrypt(core);
       c.last4 = core.slice(-4);
       c.updated = now();
     }
-    this.log(by, `Códigos regenerados (${cards.length}), totalmente aleatorios`);
+    const tcore = this.newCore();
+    this.data.test = { ...this.data.test, enc: this.encrypt(tcore), hash: this.hash(tcore), changedAt: now(), changedBy: by };
+    if (force && this.data.exports.length) this.data.exports.unshift({ at: now(), by, variantId: null, variant: 'CÓDIGOS REGENERADOS: los archivos anteriores ya no sirven', count: 0 });
+    this.log(by, `Códigos regenerados (${cards.length} cartas, ${all.length - cards.length} demo y el de prueba)${force ? ' · los archivos descargados antes quedan anulados' : ''}`);
     this.save();
     return cards.length;
   }
@@ -664,8 +715,10 @@ export class MysteryPack {
     const cut = Date.now() - days * 86_400_000;
     const files = [];
     let n = 0;
+    // claims never delivered: their data goes once the edition is over (expiry date) plus the same days
+    const edEnd = /^\d{4}-\d{2}-\d{2}$/.test(this.data.settings.edition.expires || '') ? `${this.data.settings.edition.expires}T23:59:59` : null;
     for (const c of Object.values(this.data.claims)) {
-      const end = c.deliveredAt || (c.status === 'rejected' ? c.history[c.history.length - 1].at : null);
+      const end = c.deliveredAt || (c.status === 'rejected' ? c.history[c.history.length - 1].at : null) || edEnd;
       if (!end || c.purged || new Date(end).getTime() > cut) continue;
       if (c.photos.front) files.push(c.photos.front);
       if (c.photos.back) files.push(c.photos.back);
@@ -677,6 +730,27 @@ export class MysteryPack {
       this.save();
     }
     return files;
+  }
+
+  /** What a team member (not the owner) sees: claims and what they need to show them. No codes of any kind. */
+  teamView() {
+    const v = this.view();
+    const cards = v.cards.map(({ last4, location, ...c }) => ({ ...c, location }));
+    const demos = v.demos.map(({ code, last4, ...c }) => c);
+    const { settings } = v;
+    return {
+      settings: { edition: settings.edition, card: settings.card, campaign: settings.campaign, defaultDesign: settings.defaultDesign, photoCheck: settings.photoCheck, delivery: settings.delivery, pickup: settings.pickup, duplex: { x: 0, y: 0 } },
+      designs: v.designs,
+      variants: Object.fromEntries(Object.entries(v.variants).map(([k, x]) => [k, { id: x.id, name: x.name, abbr: x.abbr, color: x.color, effect: x.effect, total: x.total, names: x.names, protector: x.protector, finish: x.finish, designId: x.designId, prizes: x.prizes }])),
+      cards,
+      demos,
+      claims: v.claims,
+      test: { code: '', public: false },
+      exports: [],
+      audit: [],
+      open: v.open,
+      team: true
+    };
   }
 
   /** Everything the console needs, without codes. */

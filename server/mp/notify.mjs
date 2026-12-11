@@ -1,9 +1,10 @@
 // Mystery Pack · messages out: Telegram (to the team, when someone claims) and email through Mailjet
-// (sign-in codes and claim updates to the person). Keys live in /data/mp/secrets.json (0600), set from the
-// console by the owner; they are never sent back to the browser.
-import { readFileSync, writeFileSync } from 'node:fs';
+// (sign-in codes and claim updates to the person). Keys live in /data/mp/secrets.json (0600, encrypted with
+// the data key: DATA_KEY in Coolify), set from the console by the owner; they are never sent back to the browser.
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { open, seal } from '../vault.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || '') ? iso.slice(0, 10).split('-').reverse().join('/') : '');
@@ -15,15 +16,32 @@ export function waNumber(phone) {
   return d.length === 8 ? `507${d}` : d;
 }
 
-export function createNotify(dir, { log = () => {} } = {}) {
+export function createNotify(dir, { log = () => {}, vault = null } = {}) {
   const file = join(dir, 'secrets.json');
   let sec = {};
+  let raw = null;
   try {
-    sec = JSON.parse(readFileSync(file, 'utf8'));
+    raw = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
-    sec = {};
+    raw = null;
   }
-  const save = () => writeFileSync(file, JSON.stringify(sec), { mode: 0o600 });
+  if (raw && raw.sealed && vault) {
+    // encrypted file: the current key, or the old file key when the data key just moved to Coolify
+    for (const k of [vault.key, vault.old].filter(Boolean)) {
+      try {
+        sec = JSON.parse(open(k, raw.sealed));
+        break;
+      } catch {
+        /* other key */
+      }
+    }
+  } else if (raw && !raw.sealed) sec = raw; // plain file from before: sealed on the next line
+  const save = () => {
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(vault ? { sealed: seal(vault.key, JSON.stringify(sec)) } : sec), { mode: 0o600 });
+    renameSync(tmp, file);
+  };
+  if (raw && vault && (!raw.sealed || vault.old)) save();
   // Messages being sent right now are not awaited by the request: a slow Telegram never slows a claim.
   const later = (p, what) => p.catch((e) => console.error(`mp notify (${what}): ${e.message}`));
 
@@ -91,7 +109,7 @@ export function createNotify(dir, { log = () => {} } = {}) {
       `🃏 <b>${esc(prize)}</b>`,
       `👤 ${esc(claim.name)}`,
       `📱 WhatsApp: ${esc(claim.phone)}`,
-      `✉️ ${esc(claim.email || '—')}${claim.emailVerified ? ' (verificado)' : ''}`,
+      `✉️ ${esc(claim.email || '—')}${claim.emailVerified ? ' (verificado)' : ' (sin verificar)'}`,
       `📦 Retiro en persona`,
       `🕒 ${new Date(claim.at || Date.now()).toLocaleString('es-PA', { timeZone: 'America/Panama', dateStyle: 'medium', timeStyle: 'short' })}`
     ].join('\n');

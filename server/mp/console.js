@@ -9,7 +9,7 @@
   const PROTECTORS = ['One-Touch magnético 35pt', 'One-Touch magnético 55pt', 'Toploader + funda', 'Card saver + funda', 'Funda suave'];
 
   let S = null;
-  const ui = { tab: 'campana', variantId: null, vform: null, designId: null, d: null, dirty: false, side: 'front', field: null, sample: null, confirm: null, codes: {}, edits: {}, pre: {}, busy: '' };
+  const ui = { tab: CFG.owner ? 'campana' : 'canjes', variantId: null, vform: null, designId: null, d: null, dirty: false, side: 'front', field: null, sample: null, confirm: null, codes: {}, edits: {}, pre: {}, busy: '' };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -165,17 +165,22 @@
 
   // ---------- layout ----------
   function render() {
-    const tabs = [
-      ['campana', 'Campaña'],
-      ['variantes', 'Variantes y cartas'],
-      ['disenos', 'Diseños'],
-      ['imprenta', 'Imprenta'],
-      ['canjes', `Canjes${S.claims.filter((c) => c.status === 'pending').length ? ` (${S.claims.filter((c) => c.status === 'pending').length})` : ''}`]
-    ];
+    const pend = S.claims.filter((c) => c.status === 'pending').length;
+    // the team only handles claims: one tab, nothing about codes, designs or print files
+    const tabs = CFG.owner
+      ? [
+          ['campana', 'Campaña'],
+          ['variantes', 'Variantes y cartas'],
+          ['disenos', 'Diseños'],
+          ['imprenta', 'Imprenta'],
+          ['canjes', `Canjes${pend ? ` (${pend})` : ''}`]
+        ]
+      : [['canjes', `Canjes${pend ? ` (${pend})` : ''}`]];
+    if (!tabs.some(([k]) => k === ui.tab)) ui.tab = 'canjes';
     const st = S.settings.campaign.state;
     root.innerHTML = `<header class="top"><div class="in"><a class="brand" href="${B}"><img src="/img/logo-white.png" alt="Chacalde"><span>Mystery Pack · Redemption Cards</span></a>
 <span class="pill ${st === 'on' ? 'ok' : st === 'off' ? 'warn' : ''}">Campaña ${st === 'on' ? 'activa' : st === 'off' ? 'apagada' : 'cerrada'}</span>
-<nav><span class="note" style="margin:0;align-self:center">${esc(CFG.user)}${CFG.owner ? ' · dueño' : ''}</span><form method="post" action="${B}/logout" style="margin:0"><button class="btn" type="submit">Salir</button></form></nav></div></header>
+<nav><span class="note" style="margin:0;align-self:center">${esc(CFG.user)}${CFG.owner ? ' · dueño' : ' · equipo (canjes)'}</span><form method="post" action="${B}/logout" style="margin:0"><button class="btn" type="submit">Salir</button></form></nav></div></header>
 <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-act="tab" data-k="${k}" aria-selected="${ui.tab === k}">${l}</button>`).join('')}</div>
 <main id="main"></main>`;
     const main = $('#main');
@@ -216,7 +221,7 @@
         return `<section class="card" id="claim-${c.id}"${ui.focusClaim === c.id ? ' style="border-color:#ffe14d"' : ''}><div class="row" style="justify-content:space-between;align-items:flex-start"><div><p class="lbl" style="margin:0">Canje ${esc(c.no)} · ${esc(fmt(c.at))}${c.demo ? ' <span class="pill warn">DEMO · marketing</span>' : ''}</p>
 <h2 class="display" style="font-size:24px;margin-top:6px"><span class="sw" style="display:inline-block;width:14px;height:18px;vertical-align:middle;background:${esc(v.color || '#888')}"></span> ${esc(card.name || '—')}</h2>
 <p class="note" style="margin:4px 0 0">${esc(v.name || '')} ${esc(v.abbr || '')} · N° ${card.n != null && v.total ? `${P.pad(card.n, v.total)}/${v.total}` : '—'} · Ubicación: ${esc(card.location || 'sin definir')} · Protector: ${esc(v.protector || '—')}</p></div><span class="pill ${lv}">${label}</span></div>
-<div class="row" style="margin-top:14px;align-items:flex-start;gap:24px"><div style="min-width:240px;flex:1"><p style="margin:0"><b>${esc(c.name)}</b></p><p class="note" style="margin:4px 0 0">${wa ? `<a href="${wa}" target="_blank" rel="noopener">WhatsApp ${esc(c.phone)}</a>` : ''}${c.email ? ` · ${esc(c.email)}${c.emailVerified ? ' <span class="pill ok">verificado</span>' : ''}` : ''}</p><p class="note" style="margin:4px 0 0">Entrega: ${esc(c.delivery)}${c.address ? ` · ${esc(c.address)}` : ''}</p>${c.notes ? `<p class="note" style="margin:4px 0 0">${esc(c.notes)}</p>` : ''}
+<div class="row" style="margin-top:14px;align-items:flex-start;gap:24px"><div style="min-width:240px;flex:1"><p style="margin:0"><b>${esc(c.name)}</b></p><p class="note" style="margin:4px 0 0">${wa ? `<a href="${wa}" target="_blank" rel="noopener">WhatsApp ${esc(c.phone)}</a>` : ''}${c.email ? ` · ${esc(c.email)}${c.emailVerified ? ' <span class="pill ok">verificado</span>' : ' <span class="pill warn">sin verificar</span>'}` : ''}</p><p class="note" style="margin:4px 0 0">Entrega: ${esc(c.delivery)}${c.address ? ` · ${esc(c.address)}` : ''}</p>${c.notes ? `<p class="note" style="margin:4px 0 0">${esc(c.notes)}</p>` : ''}
 <ul class="issues" style="margin-top:10px">${c.history.map((h) => `<li>${esc(fmt(h.at))} · ${esc(h.what)} · ${esc(h.by)}</li>`).join('')}</ul></div>
 <div class="row">${photo(c.photos.front, 'frente')}${c.photos.back ? photo(c.photos.back, 'reverso') : ''}</div></div>
 <div class="row" style="margin-top:14px">${acts}</div></section>`;
@@ -259,7 +264,28 @@ ${viewTest()}
 <div class="row"><div class="f w3"><label>Lugar de retiro</label><input id="p-place" value="${esc(s.pickup.place)}" maxlength="160" placeholder="Ej.: Oficina, dirección o punto de referencia"></div><div class="f w3"><label>Horario</label><input id="p-hours" value="${esc(s.pickup.hours)}" maxlength="120" placeholder="Ej.: lunes a viernes, 9:00 a.m. – 4:00 p.m."></div><div class="f w2"><label>Se puede retirar desde</label><input id="p-from" type="date" value="${esc(s.pickup.from)}"></div></div>
 <div class="row" style="margin-top:12px"><div class="f grow"><label>Nota (opcional)</label><input id="p-note" value="${esc(s.pickup.note)}" maxlength="240" placeholder="Ej.: trae tu Redemption Card y tu número de canje"></div><button class="btn primary" data-act="save-settings">Guardar</button></div></section>
 ${viewNotify()}
+${viewSecurity()}
 <section class="card"><h2 class="display">Bitácora</h2><div class="tablewrap" style="max-height:340px"><table><tbody>${S.audit.map((a) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(a.at).toLocaleString('es-PA'))}</td><td>${esc(a.by)}</td><td>${esc(a.what)}</td></tr>`).join('') || '<tr><td>Sin movimientos todavía.</td></tr>'}</tbody></table></div></section>`;
+  }
+
+  // Keys at rest (where they live) and the code regeneration (owner only).
+  function viewSecurity() {
+    if (!CFG.owner || !S.security) return '';
+    const sec = S.security;
+    const names = ['DATA_KEY', 'MP_CODE_KEY', 'MP_CODE_PEPPER', 'MP_USER_KEY'];
+    const what = { DATA_KEY: 'Verificación en dos pasos, Telegram y Mailjet', MP_CODE_KEY: 'Cifra los códigos', MP_CODE_PEPPER: 'Busca los códigos sin guardarlos en claro', MP_USER_KEY: 'Sesiones de "Mis canjes"' };
+    const rows = names.map((n) => `<tr><td style="font-family:ui-monospace,monospace">${n}</td><td>${esc(what[n])}</td><td>${sec[n] === 'env' ? '<span class="pill ok">En Coolify</span>' : '<span class="pill warn">En /data (muévela)</span>'}</td></tr>`).join('');
+    const allEnv = names.every((n) => sec[n] === 'env');
+    const gen = ui.genKeys
+      ? `<div class="f" style="margin-top:12px"><label>Copia estas 4 líneas en Coolify → tu app → Environment Variables (una por variable). Luego "Redeploy". Se generaron en tu navegador y no se guardaron en ningún lado: si cierras esto, genera otras.</label><textarea readonly rows="4" style="font-family:ui-monospace,monospace;font-size:13px">${esc(ui.genKeys)}</textarea></div>`
+      : '';
+    return `<section class="card"><h2 class="display">Seguridad</h2>
+<p class="note" style="max-width:80ch">Dónde viven las llaves que protegen los códigos y los secretos. En Coolify quedan fuera del disco de datos: una copia de /data por sí sola no abre nada. Al desplegar con ellas, el servidor re-cifra todo y borra los archivos viejos.</p>
+<div class="tablewrap"><table><tbody>${rows}</tbody></table></div>
+${allEnv ? '<p class="note" style="color:#7dffa1">Todas las llaves están en Coolify.</p>' : `<div class="row" style="margin-top:10px"><button class="btn" data-act="gen-keys">Generar llaves para Coolify</button></div>${gen}`}
+<h2 class="display" style="margin-top:22px;font-size:22px">Regenerar todos los códigos</h2>
+<p class="note" style="max-width:80ch">Códigos nuevos para las ${S.cards.length} cartas, las cartas demo y el código de prueba. Todo PDF, imagen o lista descargada antes deja de servir: hazlo solo si todavía no se imprimió ni se entregó nada, y borra esos archivos de tu computadora.</p>
+<div class="row"><button class="btn danger" data-act="codes-regen"${S.claims.some((c) => !c.demo) ? ' disabled title="Ya hay canjes reales"' : ''}>Regenerar todos los códigos</button></div></section>`;
   }
 
   // Telegram (claims reach the owner's phone) and Mailjet (sign-in codes and updates to the person).
@@ -1232,6 +1258,16 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
         ui.busy = `Generando PDF de ${v.name}…`;
         render();
         return act(() => printVariant(v, undefined, boxes), 'PDF de imprenta listo.');
+      }
+      case 'gen-keys': {
+        const k = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+        ui.genKeys = ['DATA_KEY', 'MP_CODE_KEY', 'MP_CODE_PEPPER', 'MP_USER_KEY'].map((n) => `${n}=${k()}`).join('\n');
+        return render();
+      }
+      case 'codes-regen': {
+        const typed = window.prompt('Esto cambia TODOS los códigos y anula los archivos descargados antes. Escribe REGENERAR para confirmar:', '');
+        if (typed !== 'REGENERAR') return;
+        return act(() => api('codes-regen', { force: true, confirm: 'REGENERAR' }), 'Códigos regenerados. Borra los PDF, imágenes y listas que descargaste antes.');
       }
       case 'demo-create': {
         const [variantId, name] = String(($('#demo-pick') || {}).value || '').split('|');
