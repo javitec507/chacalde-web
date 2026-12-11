@@ -70,10 +70,13 @@ export async function renderCard(c, assets) {
       const img = await loadImg(`${assets}/art/${c.art.file}`);
       const bw = (st.trimW + 2 * st.bleed) * k;
       const bh = (st.trimH + 2 * st.bleed) * k;
-      const s = Math.max(bw / img.width, bh / img.height);
+      const fit = c.art.fit || {};
+      const s = Math.max(bw / img.width, bh / img.height) * (Number(fit.scale) > 0 ? Number(fit.scale) : 1);
       const w = img.width * s;
       const h = img.height * s;
-      g.drawImage(img, -st.bleed * k + (bw - w) / 2, -st.bleed * k + (bh - h) / 2, w, h);
+      g.fillStyle = /^#[0-9a-f]{6}$/i.test(fit.bg || '') ? fit.bg : '#ffffff';
+      g.fillRect(0, 0, W, H);
+      g.drawImage(img, -st.bleed * k + (bw - w) / 2 + (Number(fit.x) || 0) * k, -st.bleed * k + (bh - h) / 2 + (Number(fit.y) || 0) * k, w, h);
       for (const f of c.art.fields) {
         const text = fieldText(f, c);
         if (!text) continue;
