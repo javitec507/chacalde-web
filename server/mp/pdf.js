@@ -94,8 +94,10 @@
   }
 
   /** Draws one side of one card on a new page. */
-  async function drawSide(ctx, base, setup, side, card) {
-    const { rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath, setCharacterSpacing } = window.PDFLib;
+  async function drawSide(ctx, base, setup, side, card, shift) {
+    const { rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath, setCharacterSpacing, concatTransformationMatrix } = window.PDFLib;
+    const sx = Number(shift && shift.x) || 0;
+    const sy = Number(shift && shift.y) || 0;
     const slug = setup.marks ? 8 : 0;
     const bw = setup.trimW + 2 * setup.bleed;
     const bh = setup.trimH + 2 * setup.bleed;
@@ -106,6 +108,8 @@
     const Y = (mmFromTop) => (ph - mmFromTop) * MM;
     page.setTrimBox(X(slug + setup.bleed), X(slug + setup.bleed), X(setup.trimW), X(setup.trimH));
     page.setBleedBox(X(slug), X(slug), X(bw), X(bh));
+    // registration of the back (as seen from the back, + = right / down): everything on the page moves
+    if (shift) page.pushOperators(pushGraphicsState(), concatTransformationMatrix(1, 0, 0, 1, X(sx), -X(sy)));
     if (side.file) {
       const img = await image(ctx, base, side.file);
       const s = Math.max((bw * MM) / img.width, (bh * MM) / img.height);
@@ -168,6 +172,11 @@
           page.drawLine({ start: { x: X(x), y: Y(y + dy * gap) }, end: { x: X(x), y: Y(y + dy * (gap + len)) }, thickness: t, color: k });
         }
       }
+    }
+    if (shift) {
+      page.pushOperators(popGraphicsState());
+      const f = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+      if (slug) page.drawText(`RETIRO · reverso X ${f(sx)} Y ${f(sy)} mm`, { x: X(2), y: X(2), size: 4, font: ctx.fonts.montserrat || ctx.fonts.atkinson, color: rgb(0, 0, 0) });
     }
     return page;
   }
@@ -345,7 +354,7 @@
         for (const y of [gy + r * ch + setup.bleed, gy + r * ch + setup.bleed + setup.trimH]) page.drawLine({ start: { x: X(0), y: Y(y) }, end: { x: X(PW), y: Y(y) }, ...o });
     };
     const fmt = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
-    const adj = dx || dy ? ` · reverso X ${fmt(dx)} Y ${fmt(dy)} mm` : '';
+    const adj = ` · reverso X ${fmt(dx)} Y ${fmt(dy)} mm`;
     const tag = (page, sheet, side, slot, ox = 0) => page.drawText(`${typeof label === 'function' ? label(slot) : label} · pliego ${sheet}/${sheets} · ${side}${side === 'RETIRO' ? adj : ''}`, { x: X(gx + Math.max(0, ox)), y: Y(PH - 2.2), size: 5, font: helv, color: rgb(0, 0, 0) });
     let done = 0;
     for (let sh = 0; sh < sheets; sh += 1) {
@@ -472,7 +481,8 @@
   /**
    * Print file: for each card, front page then back page (tiro y retiro). jobs: [{ card ctx, design }]
    */
-  async function buildPrint({ base, setup, jobs, title, onProgress = () => {} }) {
+  async function buildPrint({ base, setup, jobs, title, duplex, onProgress = () => {} }) {
+    const shift = { x: Number(duplex && duplex.x) || 0, y: Number(duplex && duplex.y) || 0 };
     const ctx = await newDoc(base);
     ctx.doc.setTitle(title);
     ctx.doc.setCreator('chacalde.com · Mystery Pack');
@@ -481,7 +491,7 @@
     for (const job of jobs) {
       await drawSide(ctx, base, setup, job.design.sides.front, job.card);
       if (job.design.sides.back && (job.design.sides.back.file || job.design.sides.back.fields.length)) {
-        await drawSide(ctx, base, setup, job.design.sides.back, job.card);
+        await drawSide(ctx, base, setup, job.design.sides.back, job.card, shift);
       }
       i += 1;
       onProgress(i / jobs.length);

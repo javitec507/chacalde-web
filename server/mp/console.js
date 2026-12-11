@@ -665,12 +665,12 @@ ${f.key === 'number' || f.key === 'text' ? `<div class="f" style="margin-top:8px
     const d = S.settings.duplex || { x: 0, y: 0 };
     const f = (v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(1)}`;
     return `<section class="card"><h2 class="display" style="font-size:24px">Registro del reverso (A4 tiro y retiro)</h2>
-<p class="note">Para impresoras que no alinean el frente con el reverso, como la Epson L8050 con hoja individual. Este ajuste corre todo el reverso de los pliegos A4 y se mide con la prueba de registro (no lleva códigos).</p>
+<p class="note">Para impresoras que no alinean el frente con el reverso, como la Epson L8050 con hoja individual. Este ajuste corre todo el reverso en <b>todos los PDF de impresión</b> (A4 tiro y retiro, A4 demo y carta por carta) y se mide con la prueba de registro (no lleva códigos). Se guarda solo al cambiar el número.</p>
 <ol class="note" style="margin:8px 0 12px;padding-left:20px;line-height:1.55">
 <li>Descarga la <b>prueba de registro</b> e imprímela igual que los pliegos, en el mismo papel y a <b>tamaño real / 100 %</b>: la página 1 de un lado, volteas la hoja como siempre y la página 2 del otro lado.</li>
 <li>Pon la hoja contra una luz fuerte (lámpara o linterna del celular) mirando el lado del <b>RETIRO</b>. En cada cruz, mira dónde pasa la línea del frente: en la regla horizontal lees <b>X</b> y en la vertical lees <b>Y</b>.</li>
 <li>Escribe esos números aquí y guarda. Si cambian un poco entre cruces, usa el promedio.</li>
-<li>Imprime la prueba otra vez para confirmar: si las líneas pasan por los números rojos, ya está alineado. Los pliegos A4 que descargues después salen con el ajuste.</li>
+<li>Imprime la prueba otra vez para confirmar: si las líneas pasan por los números rojos, ya está alineado. Los PDF que descargues después salen con el ajuste (abajo a la izquierda del reverso dice con cuál).</li>
 </ol>
 <div class="row" style="align-items:flex-end"><div class="f w1"><label>Horizontal X (mm)</label><input id="dx" type="number" step="0.1" min="-15" max="15" inputmode="decimal" value="${d.x}"></div><div class="f w1"><label>Vertical Y (mm)</label><input id="dy" type="number" step="0.1" min="-15" max="15" inputmode="decimal" value="${d.y}"></div><button class="btn" data-act="duplex-save">Guardar ajuste</button><button class="btn primary" data-act="regtest">Prueba de registro (PDF)</button></div>
 <p class="note" style="margin-top:8px">Ajuste actual: <b style="color:#fff">X ${f(d.x)} mm · Y ${f(d.y)} mm</b>. +X corre el reverso a la derecha y +Y hacia abajo, visto desde el reverso. El frente (tiro), con sus marcas de corte, no se mueve.</p></section>`;
@@ -699,6 +699,21 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
 <div class="row" style="margin-top:10px"><button class="btn" data-act="demo-images"${list.length ? '' : ' disabled'}>Imágenes PNG demo (ZIP)</button><button class="btn primary" data-act="demo-a4"${list.length ? '' : ' disabled'}>A4 tiro y retiro demo</button></div></section>`;
   }
 
+  // The back adjustment the print files use: what the boxes say right now (saved first if it changed),
+  // then the server's value, so a file never comes out with an old adjustment.
+  const mmVal = (v) => Math.round(Math.min(15, Math.max(-15, Number(String(v ?? '').replace(',', '.')) || 0)) * 10) / 10;
+  function duplexBoxes() {
+    const x = $('#dx');
+    const y = $('#dy');
+    return x && y ? { x: mmVal(x.value), y: mmVal(y.value) } : null;
+  }
+  async function duplexNow(boxes) {
+    const d = S.settings.duplex || { x: 0, y: 0 };
+    if (boxes && (boxes.x !== d.x || boxes.y !== d.y)) await api('settings', { duplex: boxes });
+    await api('state');
+    return S.settings.duplex || { x: 0, y: 0 };
+  }
+
   async function demoJobs() {
     const { codes } = await api('demo-codes', {});
     const byId = Object.fromEntries(codes.map((r) => [r.id, r.code]));
@@ -707,10 +722,11 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
     return jobs;
   }
 
-  async function demoA4() {
+  async function demoA4(boxes) {
+    const duplex = await duplexNow(boxes);
     const jobs = await demoJobs();
     const e = S.settings.edition;
-    const bytes = await P.buildSheets({ base: B, setup: S.settings.card, duplex: S.settings.duplex, jobs, title: `${e.name} · cartas demo · A4 tiro y retiro`, label: () => `${e.code} · CARTAS DEMO (MARKETING)` });
+    const bytes = await P.buildSheets({ base: B, setup: S.settings.card, duplex, jobs, title: `${e.name} · cartas demo · A4 tiro y retiro`, label: () => `${e.code} · CARTAS DEMO (MARKETING)` });
     download(bytes, `${e.code}_DEMO_A4_tiro-retiro_${jobs.length}-cartas.pdf`, 'application/pdf');
   }
 
@@ -741,7 +757,8 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
     download(zip(files), `${e.code}_DEMO_imagenes${bleed ? '_con-sangrado' : ''}.zip`, 'application/zip');
   }
 
-  async function printVariant(v, onlyCard) {
+  async function printVariant(v, onlyCard, boxes) {
+    const duplex = await duplexNow(boxes);
     const cs = cardsOf(v.id).filter((c) => !onlyCard || c.id === onlyCard);
     const { codes } = await api('codes', { variantId: v.id, purpose: onlyCard ? 'preview' : 'print' });
     const byId = Object.fromEntries(codes.map((c) => [c.id, c.code]));
@@ -752,6 +769,7 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
     const bytes = await P.buildPrint({
       base: B,
       setup: S.settings.card,
+      duplex,
       jobs,
       title: `${e.name} · ${v.name}`,
       onProgress: (p) => {
@@ -769,7 +787,8 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
   }
 
   /** A4 landscape sheets, 8 cards each (tiro y retiro), for one variant or all of them. */
-  async function printA4(list) {
+  async function printA4(list, boxes) {
+    const duplex = await duplexNow(boxes);
     const all = list.length > 1;
     const byId = {};
     for (const v of list) {
@@ -783,7 +802,7 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
     const bytes = await P.buildSheets({
       base: B,
       setup: S.settings.card,
-      duplex: S.settings.duplex,
+      duplex,
       jobs,
       title: `${e.name} · ${all ? 'todas las variantes' : list[0].name} · A4 tiro y retiro`,
       label: (slot) => `${e.code} · ${[...new Set(slot.map((j) => j.variant.name.toUpperCase()))].join(' + ')}`,
@@ -1145,9 +1164,10 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
       }
       case 'print': {
         const v = S.variants[id];
+        const boxes = duplexBoxes();
         ui.busy = `Generando PDF de ${v.name}…`;
         render();
-        return act(() => printVariant(v), 'PDF de imprenta listo.');
+        return act(() => printVariant(v, undefined, boxes), 'PDF de imprenta listo.');
       }
       case 'demo-create': {
         const [variantId, name] = String(($('#demo-pick') || {}).value || '').split('|');
@@ -1160,10 +1180,12 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
         if (a2 === 'reset' && !window.confirm(`¿Reiniciar ${d.name}? El código vuelve a servir para un canje. Hazlo solo si ese código no ha salido en ningún video.`)) return;
         return act(() => api('demo-set', { id, action: a2 }), { off: 'Código desactivado: ya no funciona en la página.', on: 'Código activado de nuevo.', reset: 'Carta demo sin usar otra vez.', delete: 'Carta demo borrada.' }[a2]);
       }
-      case 'demo-a4':
+      case 'demo-a4': {
+        const boxes = duplexBoxes();
         ui.busy = 'Generando pliego A4 de las cartas demo…';
         render();
-        return act(() => demoA4().finally(() => (ui.busy = '')), 'Pliego A4 demo listo (tiro y retiro).');
+        return act(() => demoA4(boxes).finally(() => (ui.busy = '')), 'Pliego A4 demo listo (tiro y retiro).');
+      }
       case 'demo-images':
         ui.imgBleed = Boolean(($('#img-bleed') || {}).checked);
         ui.busy = 'Generando imágenes de las cartas demo…';
@@ -1171,20 +1193,23 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
         return act(() => demoImages().finally(() => (ui.busy = '')), 'Imágenes demo listas.');
       case 'duplex-save': {
         const v = (id) => String(($(id) || {}).value || '0').replace(',', '.');
-        return act(() => api('settings', { duplex: { x: v('#dx'), y: v('#dy') } }), 'Ajuste del reverso guardado. Los próximos pliegos A4 salen con él.');
+        return act(() => api('settings', { duplex: { x: v('#dx'), y: v('#dy') } }), 'Ajuste del reverso guardado. Los próximos PDF de impresión salen con él.');
       }
-      case 'regtest':
+      case 'regtest': {
+        const boxes = duplexBoxes();
         return act(async () => {
-          const bytes = await P.buildRegTest({ base: B, duplex: S.settings.duplex });
-          const d = S.settings.duplex || { x: 0, y: 0 };
+          const d = await duplexNow(boxes);
+          const bytes = await P.buildRegTest({ base: B, duplex: d });
           download(bytes, `${S.settings.edition.code}_prueba-registro_X${d.x}_Y${d.y}.pdf`, 'application/pdf');
         }, 'Prueba de registro lista.');
+      }
       case 'a4':
       case 'a4-all': {
         const list = a === 'a4' ? [S.variants[id]] : variants();
+        const boxes = duplexBoxes();
         ui.busy = 'Generando pliegos A4…';
         render();
-        return act(() => printA4(list).finally(() => (ui.busy = '')), 'Pliegos A4 listos (tiro y retiro).');
+        return act(() => printA4(list, boxes).finally(() => (ui.busy = '')), 'Pliegos A4 listos (tiro y retiro).');
       }
       case 'images':
       case 'images-all': {
@@ -1238,6 +1263,12 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
   root.addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'img-bleed') ui.imgBleed = el.checked;
+    if (el.id === 'dx' || el.id === 'dy') {
+      const b = duplexBoxes();
+      const d = S.settings.duplex || { x: 0, y: 0 };
+      if (b && (b.x !== d.x || b.y !== d.y)) return act(() => api('settings', { duplex: b }), `Ajuste del reverso guardado: X ${b.x} mm · Y ${b.y} mm.`);
+      return;
+    }
     if (el.dataset && el.dataset.prize && el.files && el.files[0]) {
       uploadPrize(S.variants[ui.variantId], el.dataset.prize, el.files[0]);
       return;

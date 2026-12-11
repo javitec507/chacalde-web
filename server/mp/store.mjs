@@ -257,10 +257,11 @@ export class MysteryPack {
       const was = s.duplex || { x: 0, y: 0 };
       s.duplex = { x: mm(input.duplex.x), y: mm(input.duplex.y) };
       if (s.duplex.x !== was.x || s.duplex.y !== was.y) {
-        this.log(by, `Ajuste del reverso A4: X ${s.duplex.x} mm, Y ${s.duplex.y} mm`);
+        this.log(by, `Ajuste del reverso: X ${s.duplex.x} mm, Y ${s.duplex.y} mm`);
         this.save();
         return;
       }
+      if (Object.keys(input).length === 1) return; // same value again: nothing to log
     }
     this.log(by, 'Ajustes de la edición');
     this.save();
