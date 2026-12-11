@@ -58,7 +58,9 @@ export class MysteryPack {
         pickup: { place: '', hours: '', from: '', note: '' },
         // A4 tiro y retiro on a printer with no front/back registration (single-sheet feed):
         // millimetres the whole back page (retiro) moves, as seen from the back. + = right / down.
-        duplex: { x: 0, y: 0 }
+        duplex: { x: 0, y: 0 },
+        // chacalde.com: true = home is the lobby (canje + certificado); false = home is the claim page and the certificate is hidden.
+        certificate: true
       },
       designs: {},
       variants: {},
@@ -273,6 +275,15 @@ export class MysteryPack {
 
   setSettings(input, by) {
     const s = this.data.settings;
+    if ('certificate' in input) {
+      const on = Boolean(input.certificate);
+      if (on !== (s.certificate !== false)) {
+        s.certificate = on;
+        this.log(by, on ? 'Sitio: certificado visible (chacalde.com con selector)' : 'Sitio: certificado oculto (chacalde.com va directo al canje)');
+        this.save();
+      }
+      if (Object.keys(input).length === 1) return;
+    }
     if (input.edition) {
       const code = str(input.edition.code, 8).toUpperCase().replace(/[^0-9A-Z]/g, '');
       if (code.length < 2) throw new Error('El código de edición necesita al menos 2 letras o números.');

@@ -275,6 +275,7 @@ ${items || '<section class="card"><p class="note">No hay canjes en esta lista.</
     const c = s.card;
     return `<section class="card"><p class="lbl">Estado de la campaña</p><div class="led ${st}">${label}</div><p class="note" style="max-width:70ch;font-size:14px">${esc(explain)}${s.campaign.changedAt ? ` · Último cambio: ${esc(new Date(s.campaign.changedAt).toLocaleString('es-PA'))} por ${esc(s.campaign.changedBy)}` : ''}</p>${buttons}
 <div class="stats"><div><p class="lbl">Variantes</p><b>${variants().length}</b></div><div><p class="lbl">Cartas</p><b>${S.cards.length}</b></div><div><p class="lbl">Con nombre</p><b>${named}</b></div><div><p class="lbl">Canjeadas</p><b>${S.cards.filter((x) => x.status !== 'available' && x.status !== 'void').length}</b></div></div></section>
+${viewSite()}
 ${viewTest()}
 <section class="card"><h2 class="display">Edición y medida de la carta</h2><p class="note">Todo se calcula con esto: posiciones, PDFs y revisión. Medida estándar de carta: 63.5 × 88.9 mm (2.5 × 3.5 in).</p>
 <div class="row"><div class="f w1"><label>Código</label><input id="e-code" value="${esc(e.code)}" maxlength="8"></div><div class="f w3"><label>Nombre de la edición</label><input id="e-name" value="${esc(e.name)}" maxlength="60"></div><div class="f w2"><label>Vence</label><input id="e-exp" type="date" value="${esc(e.expires)}"></div></div>
@@ -287,6 +288,18 @@ ${viewTest()}
 ${viewNotify()}
 ${viewSecurity()}
 <section class="card"><h2 class="display">Bitácora</h2><div class="tablewrap" style="max-height:340px"><table><tbody>${S.audit.map((a) => `<tr><td style="white-space:nowrap;color:var(--muted)">${esc(new Date(a.at).toLocaleString('es-PA'))}</td><td>${esc(a.by)}</td><td>${esc(a.what)}</td></tr>`).join('') || '<tr><td>Sin movimientos todavía.</td></tr>'}</tbody></table></div></section>`;
+  }
+
+  // What chacalde.com opens: the claim page alone (certificate hidden) or the lobby (canje + certificado).
+  function viewSite() {
+    if (!CFG.owner) return '';
+    const on = S.settings.certificate !== false;
+    const st = S.settings.campaign.state;
+    const now = on
+      ? 'chacalde.com muestra el selector: canjear la tarjeta o sacar el Certificado de No Incapacidad (chacalde.com/certificado).'
+      : `chacalde.com abre directo la página de canje. El certificado está oculto: sus enlaces viejos (chacalde.com/certificado) llevan a la página de canje.${st === 'off' ? ' Con la campaña apagada, chacalde.com solo muestra el logo y "Muy pronto".' : ''}`;
+    return `<section class="card"><h2 class="display">Página principal (chacalde.com)</h2><p class="note" style="max-width:72ch">${esc(now)}</p>
+<div class="row" style="margin-top:12px"><button class="btn${on ? '' : ' primary'}" data-act="site" data-c="0" aria-pressed="${!on}">${on ? '' : '✓ '}Solo canje · certificado oculto</button><button class="btn${on ? ' primary' : ''}" data-act="site" data-c="1" aria-pressed="${on}">${on ? '✓ ' : ''}Selector: canje + certificado</button></div></section>`;
   }
 
   // Keys at rest (where they live) and the code regeneration (owner only).
@@ -1101,6 +1114,11 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
       case 'camp':
         ui.confirm = t.dataset.s;
         return render();
+      case 'site': {
+        const on = t.dataset.c === '1';
+        if (on === (S.settings.certificate !== false)) return;
+        return act(() => api('settings', { certificate: on }), on ? 'Listo: chacalde.com muestra el selector con el certificado.' : 'Listo: chacalde.com abre directo el canje; el certificado quedó oculto.');
+      }
       case 'camp-no':
         ui.confirm = null;
         return render();
