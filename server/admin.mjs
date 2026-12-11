@@ -138,6 +138,49 @@ ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
   });
 }
 
+// Second step of the sign-in: add the authenticator app (enroll), type its code (code), or keep the recovery codes.
+export function renderTwoFA({ base, mode, heading = 'Panel', error = '', qr = '', secret = '', user = '', codes = [] }) {
+  const css = `
+.wrap{min-height:100vh;display:grid;place-items:center;padding:24px}
+.box{width:100%;max-width:460px;background:#fff;color:var(--ink);padding:32px 30px 26px;border-radius:2px}
+.box img.logo{height:30px;width:auto;display:block;margin-bottom:22px;filter:invert(1)}
+.box h1{font-size:34px}
+.box p{margin:10px 0 0;color:#3d3d3d}
+.box ol{margin:12px 0 0;padding-left:20px;color:#3d3d3d;line-height:1.5}
+label{display:block;margin-top:20px;font-weight:700}
+input{width:100%;height:56px;margin-top:8px;border:2px solid var(--ink);padding:0 14px;font:700 26px Atkinson,system-ui,sans-serif;letter-spacing:.18em;color:var(--ink);background:#fff;border-radius:0;text-align:center}
+input:focus{outline:3px solid var(--ink);outline-offset:3px}
+button,.go{display:block;margin-top:16px;width:100%;height:54px;line-height:54px;border:0;background:var(--ink);color:#fff;font-family:Archivo,'Arial Narrow',sans-serif;font-style:italic;font-weight:900;font-stretch:80%;font-size:21px;text-transform:uppercase;cursor:pointer;border-radius:0;text-align:center;text-decoration:none}
+.qr{display:grid;place-items:center;margin:16px 0 6px}
+.key{font:700 15px ui-monospace,Menlo,monospace;letter-spacing:.06em;background:#f1f1f1;padding:10px 12px;margin-top:6px;word-break:break-all;text-align:center}
+.codes{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin-top:14px;font:700 17px ui-monospace,Menlo,monospace;letter-spacing:.04em}
+.codes span{background:#f1f1f1;padding:8px 10px;text-align:center}
+.small{font-size:14px}
+.err{margin-top:14px;color:#b00020;font-weight:700}`;
+  const head = `<img class="logo" src="/img/logo-white.png" alt="Chacalde" width="800" height="286"><h1 class="display">${esc(heading)}</h1>`;
+  const codeInput = (label) => `<label for="code">${label}</label>
+<input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus maxlength="40" pattern="[0-9A-Za-z \\-]{6,40}">
+${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}`;
+  let inner = '';
+  if (mode === 'enroll') {
+    inner = `${head}<p><b>Protege tu cuenta con verificación en dos pasos.</b> Desde ahora, además de la contraseña, se pide un código de tu teléfono.</p>
+<ol class="small"><li>Instala una app de autenticación (Google Authenticator, Microsoft Authenticator o 1Password).</li><li>En la app, toca <b>+</b> y escanea este código.</li><li>Escribe abajo los 6 números que muestra la app.</li></ol>
+<div class="qr">${qr}</div>
+<p class="small">¿No puedes escanear? En la app elige "Ingresar clave" y escribe esta clave (cuenta: ${esc(user)}):</p><div class="key">${esc(secret)}</div>
+<form method="post" action="${base}/login">${codeInput('Código de 6 números')}<button type="submit">Activar y entrar</button></form>`;
+  } else if (mode === 'code') {
+    inner = `${head}<p>Abre tu app de autenticación y escribe el código de 6 números de <b>Chacalde</b>.</p>
+<form method="post" action="${base}/login">${codeInput('Código')}<button type="submit">Entrar</button></form>
+<p class="small">¿Perdiste el teléfono? Escribe uno de tus códigos de recuperación (ej. abcde-fghjk) en la misma casilla.</p>`;
+  } else {
+    inner = `${head}<p><b>Listo: verificación en dos pasos activada.</b></p>
+<p>Guarda estos <b>códigos de recuperación</b> fuera de tu teléfono (papel o gestor de contraseñas). Cada uno sirve <b>una sola vez</b> si pierdes el teléfono. No se vuelven a mostrar.</p>
+<div class="codes">${codes.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+<a class="go" href="${base}">Ya los guardé · Entrar</a>`;
+  }
+  return page({ title: `Verificación en dos pasos · ${heading}`, body: `<style>${css}</style><main class="wrap"><div class="box">${inner}</div></main>` });
+}
+
 export function renderDisabled() {
   return page({
     title: 'Panel deshabilitado · Chacalde',
@@ -274,17 +317,18 @@ export function toCsv(metrics) {
 }
 
 // ---------- users (owner only) ----------
-export function renderUsers({ base, me, users, owner, notice = '', error = '', reveal = null }) {
+export function renderUsers({ base, me, users, owner, notice = '', error = '', reveal = null, tfa = () => ({ on: false }) }) {
   const when = (iso) => (iso ? esc(dLong.format(new Date(iso))) : '—');
   const rows = users.length
     ? users
         .map(
-          (u) => `<tr><td><b>${esc(u.name)}</b></td><td>${when(u.created)}</td><td>${when(u.reset)}</td><td style="text-align:right">
+          (u) => `<tr><td><b>${esc(u.name)}</b></td><td>${when(u.created)}</td><td>${when(u.reset)}</td><td>${tfa(u.name).on ? `Activa · ${tfa(u.name).left} de recuperación` : 'Pendiente (la activa al entrar)'}</td><td style="text-align:right">
+${tfa(u.name).on ? `<form class="inline" method="post" action="${base}/usuarios"><input type="hidden" name="action" value="reset2fa"><input type="hidden" name="name" value="${esc(u.name)}"><button class="btn" type="submit">Reiniciar 2 pasos</button></form>` : ''}
 <form class="inline" method="post" action="${base}/usuarios"><input type="hidden" name="action" value="reset"><input type="hidden" name="name" value="${esc(u.name)}"><button class="btn" type="submit">Nueva contraseña</button></form>
 <form class="inline" method="post" action="${base}/usuarios"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="${esc(u.name)}"><button class="btn btn--danger" type="submit">Quitar acceso</button></form></td></tr>`
         )
         .join('')
-    : '<tr><td colspan="4" class="zero">Todavía no hay usuarios. Crea el primero arriba.</td></tr>';
+    : '<tr><td colspan="5" class="zero">Todavía no hay usuarios. Crea el primero arriba.</td></tr>';
   const body = `${topbar(base, me, 'users')}
 <main class="in">
 ${error ? `<p class="warn" role="alert">${esc(error)}</p>` : ''}
@@ -298,14 +342,14 @@ ${
     : ''
 }
 <section class="card"><h2 class="display">Crear usuario</h2>
-<p class="note">Ve métricas, descarga el CSV y genera la imagen para compartir. No puede crear ni quitar usuarios. El panel genera la contraseña.</p>
+<p class="note">Ve métricas, descarga el CSV y genera la imagen para compartir. En la consola del Mystery Pack solo gestiona canjes: no ve códigos, ajustes, diseños ni archivos de imprenta. No puede crear ni quitar usuarios. El panel genera la contraseña y la verificación en dos pasos se activa en su primer ingreso.</p>
 <form method="post" action="${base}/usuarios"><input type="hidden" name="action" value="create">
 <div class="field"><div><label for="name">Nombre de usuario</label><input id="name" name="name" required maxlength="24" pattern="[a-z0-9][a-z0-9._\\-]{2,23}" placeholder="jefe" autocapitalize="none" spellcheck="false"></div>
 <button class="btn" type="submit" style="height:40px">Crear y generar contraseña</button></div>
 <p class="note" style="margin:10px 0 0">De 3 a 24 caracteres: minúsculas, números, punto, guion o guion bajo.</p></form></section>
 <section class="card"><h2 class="display">Con acceso</h2>
-<p class="note">Tú entras como <b>${esc(owner)}</b> (dueño, contraseña de Coolify). "Nueva contraseña" y "Quitar acceso" cierran al instante sus sesiones abiertas.</p>
-<div class="tablewrap"><table><thead><tr><th>Usuario</th><th>Creado</th><th>Última contraseña nueva</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>
+<p class="note">Tú entras como <b>${esc(owner)}</b> (dueño, contraseña de Coolify). Tu verificación en dos pasos: <b>${tfa(owner).on ? `activa, te quedan ${tfa(owner).left} códigos de recuperación` : 'pendiente'}</b>. Si pierdes el teléfono y los códigos, pon tu usuario en la variable TWOFA_RESET de Coolify y vuelve a desplegar. "Nueva contraseña", "Reiniciar 2 pasos" y "Quitar acceso" cierran al instante las sesiones abiertas de esa persona.</p>
+<div class="tablewrap"><table><thead><tr><th>Usuario</th><th>Creado</th><th>Última contraseña nueva</th><th>Dos pasos</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>
 </main>`;
   return page({ title: 'Usuarios · Panel Chacalde', body });
 }

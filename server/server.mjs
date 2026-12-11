@@ -1,13 +1,15 @@
 // chacalde.com — static site + anonymous counters + metrics panel on a secret path. No dependencies.
 import http from 'node:http';
-import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync, constants as zc } from 'node:zlib';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Metrics, EVENTS, dayKey, lastDays } from './metrics.mjs';
-import { renderDashboard, renderDisabled, renderLogin, renderShare, renderUsers, toCsv, RANGES } from './admin.mjs';
+import { renderDashboard, renderDisabled, renderLogin, renderShare, renderTwoFA, renderUsers, toCsv, RANGES } from './admin.mjs';
 import { Users, NAME_RE, MAX_USERS } from './users.mjs';
+import { TwoFA, qrSvg } from './twofa.mjs';
+import { keyFrom } from './vault.mjs';
 import { createMp } from './mp/routes.mjs';
 
 const PORT = Number(process.env.PORT || 80);
@@ -85,15 +87,20 @@ if (!INDEX) throw new Error(`No index.html in ${DIST}`);
 const PUBLIC_HEADERS = {
   'Content-Security-Policy':
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
-  'Strict-Transport-Security': 'max-age=31536000',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // our pages and files are for our pages: other sites cannot embed or open-and-script them
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin'
 };
 // The admin is locked down: no scripts, no framing, no caching, no indexing.
 const ADMIN_HEADERS = {
-  'Strict-Transport-Security': 'max-age=31536000',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
   'Content-Security-Policy':
     "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Frame-Options': 'DENY',
@@ -118,8 +125,8 @@ function send(res, status, body = '', headers = {}) {
   res.end(res.req.method === 'HEAD' ? undefined : buf);
 }
 
-function serveFile(req, res, f) {
-  const headers = { ...PUBLIC_HEADERS, 'Content-Type': f.type, 'Cache-Control': f.cache, ETag: f.etag, Vary: 'Accept-Encoding' };
+function serveFile(req, res, f, vary = 'Accept-Encoding') {
+  const headers = { ...PUBLIC_HEADERS, 'Content-Type': f.type, 'Cache-Control': f.cache, ETag: f.etag, Vary: vary };
   if (req.headers['if-none-match'] === f.etag) {
     res.writeHead(304, headers);
     return res.end();
@@ -138,9 +145,22 @@ function serveFile(req, res, f) {
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
+// The certificate's scenes, pictures and template only load inside our pages: opened in their own tab or
+// pulled from another site they get nothing (crawlers and link previews send no Sec-Fetch headers: unaffected).
+const GUARDED = /^\/(scenes\/|img\/(?!logo-|icon)|certificado-v3\.pdf$)/;
+const pageOnly = (req) => {
+  const dest = req.headers['sec-fetch-dest'];
+  const site = req.headers['sec-fetch-site'];
+  return dest === 'document' || dest === 'iframe' || site === 'cross-site';
+};
+
 function serveStatic(req, res, path) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD', ...PUBLIC_HEADERS });
   const f = files.get(path === '/' ? '/index.html' : path);
+  if (f && GUARDED.test(path)) {
+    if (pageOnly(req)) return send(res, 404, 'Not Found', PUBLIC_HEADERS);
+    return serveFile(req, res, f, 'Accept-Encoding, Sec-Fetch-Dest, Sec-Fetch-Site');
+  }
   if (f) return serveFile(req, res, f);
   // Missing build files and folders are a real 404; any other path is the app (SPA fallback).
   if (/^\/(assets|img|fonts|scenes)(\/|$)/.test(path) || /\.[a-z0-9]{2,8}$/i.test(path)) return send(res, 404, 'Not Found', PUBLIC_HEADERS);
@@ -220,6 +240,7 @@ setInterval(() => {
   const cut = Date.now() - 60 * 60_000;
   for (const [k, c] of clients) if (c.seen < cut) clients.delete(k);
   for (const [k, a] of logins) if (a.since < Date.now() - LOGIN_WINDOW) logins.delete(k);
+  for (const [k, a] of userFails) if (a.since < Date.now() - LOGIN_WINDOW) userFails.delete(k);
 }, 10 * 60_000).unref();
 
 async function handleEvent(req, res) {
@@ -257,14 +278,33 @@ const SESSION_KEY = AUTH_OK ? sessionKey() : null;
 const COOKIE = 'chx_admin';
 const MP_COOKIE = 'chx_mp';
 const users = new Users(join(DATA, 'users.json'));
+// One data key for secrets at rest (two-step sign-in, Telegram/Mailjet): DATA_KEY in Coolify, else /data/vault.key.
+let VAULT;
+try {
+  VAULT = keyFrom('DATA_KEY', DATA, 'vault.key');
+  if (VAULT.from !== 'env' && PROD) console.warn('DATA_KEY no está en el entorno: la llave de datos vive en /data (muévela a Coolify).');
+} catch (e) {
+  console.error(`data key: ${e.message}`);
+  VAULT = { key: randomBytes(32), from: 'memory' };
+}
 // Mystery Pack redemption cards: the store and the public /canje page (behind the campaign switch) need only the password;
 // the console needs MP_PATH too.
-const MP = AUTH_OK ? createMp({ dataDir: DATA, base: MP_BASE, send: (...a) => send(...a), sameSite: (r) => sameSite(r), headers: ADMIN_HEADERS, publicHeaders: PUBLIC_HEADERS, clientIp: (r) => clientIp(r) }) : null;
+// If its keys are wrong it stays off (and says why in the log); the certificate site keeps working.
+let MP = null;
+let MP_READY = !AUTH_OK;
+if (AUTH_OK) {
+  try {
+    MP = createMp({ dataDir: DATA, base: MP_BASE, send: (...a) => send(...a), sameSite: (r) => sameSite(r), headers: ADMIN_HEADERS, publicHeaders: PUBLIC_HEADERS, clientIp: (r) => clientIp(r), vault: VAULT, adminOrigin: ADMIN_ORIGIN });
+    MP_READY = true;
+  } catch (e) {
+    console.error(`mystery pack apagado: ${e.message}`);
+  }
+}
 
 // Cookie: user~version~expiry~signature. The owner is version 0; other users carry their own version,
 // so a new password or removing them ends their open sessions. The scope ("panel" or "mp") is signed in,
 // so a session for one place never opens the other.
-const sign = (scope, payload) => createHmac('sha256', SESSION_KEY).update(`${scope}:${payload}`).digest('base64url');
+const sign = (scope, payload) => createHmac('sha256', SESSION_KEY).update(`${scope}:2fa:${payload}`).digest('base64url');
 const cookieFor = (scope, user, ver, exp) => `${user}~${ver}~${exp}~${sign(scope, `${user}~${ver}~${exp}`)}`;
 
 function equal(a, b) {
@@ -298,7 +338,38 @@ function passwordOk(input) {
 
 const LOGIN_WINDOW = 15 * 60_000;
 const LOGIN_MAX = 5;
+const USER_MAX = 20; // per user name, from any number of IPs
 const logins = new Map(); // ip -> { fails, since }
+const userFails = new Map(); // user -> { fails, since }
+
+// ---------- two-step sign-in (TOTP) ----------
+// Everyone (owner and extra users) adds an authenticator app the first time they sign in after this change.
+// Lost phone and recovery codes: put the user name in TWOFA_RESET in Coolify and redeploy (owner),
+// or the owner resets it for an extra user in Usuarios.
+const twofa = new TwoFA(DATA, VAULT.key, VAULT.old);
+if (VAULT.file && MP_READY) {
+  // everything sealed with the old file key is now sealed with DATA_KEY: the file can go
+  try {
+    unlinkSync(VAULT.file);
+    console.warn('DATA_KEY en uso: secretos re-cifrados y vault.key borrado de /data.');
+  } catch (e) {
+    console.error(`vault.key: ${e.message}`);
+  }
+}
+for (const name of String(process.env.TWOFA_RESET || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+  if (twofa.reset(name)) console.warn(`2FA reiniciada para "${name}" (TWOFA_RESET). Quita la variable después de entrar.`);
+}
+const PENDING_MIN = 5;
+const codeFails = new Map(); // `${scope}:${user}` -> wrong codes in this pending sign-in
+const pendingCookie = (B, value, maxAge) => `chx_2s=${value}; Path=${B}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`;
+const pendingSign = (scope, payload) => createHmac('sha256', SESSION_KEY).update(`pending:${scope}:${payload}`).digest('base64url');
+function pendingOf(req, scope) {
+  const m = String(req.headers.cookie || '').match(/(?:^|;\s*)chx_2s=([a-z0-9._-]{3,24})~([0-9]{1,9})~([ve])~([0-9]{1,15})~([A-Za-z0-9_-]{43})(?:;|$)/);
+  if (!m) return null;
+  const [, user, ver, stage, exp, sig] = m;
+  if (Number(exp) <= Date.now() || !equal(sig, pendingSign(scope, `${user}~${ver}~${stage}~${exp}`))) return null;
+  return { user, ver: Number(ver), stage };
+}
 
 // POST <base>/login for the panel and for the Mystery Pack console (same users, separate sessions).
 async function handleLogin(req, res, { B, h, scope, cookie, page }) {
@@ -312,19 +383,87 @@ async function handleLogin(req, res, { B, h, scope, cookie, page }) {
   if (a.fails >= LOGIN_MAX) return html(429, page({ error: 'Demasiados intentos. Espera 15 minutos.' }), { 'Retry-After': '900' });
   const body = await readBody(req, 2048);
   const form = new URLSearchParams(body === null ? '' : body);
+  const tfaPage = (o) => renderTwoFA({ base: B, heading: scope === 'mp' ? 'Mystery Pack' : 'Panel de métricas', ...o });
+  const session = (user, ver, extra = {}) => cookie(cookieFor(scope, user, ver, now + SESSION_DAYS * 86_400_000), SESSION_DAYS * 86400);
+
+  // ---- step 2: the code from the authenticator app (or a recovery code) ----
+  if (form.has('code')) {
+    const p = pendingOf(req, scope);
+    if (!p) return html(401, page({ error: 'Se venció el tiempo. Vuelve a escribir tu contraseña.' }), { 'Set-Cookie': pendingCookie(B, '', 0) });
+    const stillValid = p.user === OWNER ? p.ver === 0 : users.get(p.user) && users.get(p.user).ver === p.ver;
+    if (!stillValid) return html(401, page({ error: 'Vuelve a entrar con tu contraseña.' }), { 'Set-Cookie': pendingCookie(B, '', 0) });
+    const key = `${scope}:${p.user}`;
+    const code = String(form.get('code') || '').trim().slice(0, 40);
+    if (p.stage === 'e') {
+      let codes = null;
+      try {
+        codes = twofa.confirm(p.user, code);
+      } catch (e) {
+        return html(401, page({ error: e.message }), { 'Set-Cookie': pendingCookie(B, '', 0) });
+      }
+      if (!codes) {
+        a.fails += 1;
+        await new Promise((r) => setTimeout(r, 700));
+        return html(401, tfaPage({ mode: 'enroll', error: 'Ese código no coincide. Revisa que la hora del teléfono esté en automático y escribe el código que se ve ahora.', ...enrollView(p.user, false) }));
+      }
+      logins.delete(ip);
+      userFails.delete(p.user);
+      return html(200, tfaPage({ mode: 'recovery', codes }), { 'Set-Cookie': [session(p.user, p.ver), pendingCookie(B, '', 0)] });
+    }
+    const how = twofa.verify(p.user, code);
+    if (!how) {
+      a.fails += 1;
+      const n = (codeFails.get(key) || 0) + 1;
+      codeFails.set(key, n);
+      await new Promise((r) => setTimeout(r, 700));
+      if (n >= 5) {
+        codeFails.delete(key);
+        return html(401, page({ user: p.user, error: 'Demasiados códigos incorrectos. Vuelve a escribir tu contraseña.' }), { 'Set-Cookie': pendingCookie(B, '', 0) });
+      }
+      return html(401, tfaPage({ mode: 'code', error: 'Código incorrecto o ya usado. Escribe el que se ve ahora en la app.' }));
+    }
+    codeFails.delete(key);
+    logins.delete(ip);
+    userFails.delete(p.user);
+    if (how === 'recovery') console.warn(`2FA: "${p.user}" entró con un código de recuperación (${twofa.status(p.user).left} restantes).`);
+    return send(res, 303, '', { ...h, Location: B, 'Set-Cookie': [session(p.user, p.ver), pendingCookie(B, '', 0)] });
+  }
+
+  // ---- step 1: user and password ----
   const user = String(form.get('user') || '').trim().toLowerCase().slice(0, 24);
   const pw = form.get('password') || '';
+  let u = userFails.get(user);
+  if (!u || now - u.since > LOGIN_WINDOW) userFails.set(user, (u = { fails: 0, since: now }));
+  if (u.fails >= USER_MAX) return html(429, page({ error: 'Demasiados intentos para este usuario. Espera 15 minutos.' }), { 'Retry-After': '900' });
   let ver = null;
   if (user === OWNER) ver = passwordOk(pw) ? 0 : null;
   else if (NAME_RE.test(user)) ver = await users.verify(user, pw);
   if (ver === null) {
     a.fails += 1;
-    await new Promise((r) => setTimeout(r, 700));
+    u.fails += 1;
+    // the more failures for this name, the slower the answer (0.7 s … 8 s)
+    await new Promise((r) => setTimeout(r, Math.min(8000, 700 * 2 ** Math.max(0, u.fails - 3))));
     return html(401, page({ user, error: 'Usuario o contraseña incorrectos.' }));
   }
-  logins.delete(ip);
-  const exp = now + SESSION_DAYS * 86_400_000;
-  return send(res, 303, '', { ...h, Location: B, 'Set-Cookie': cookie(cookieFor(scope, user, ver, exp), SESSION_DAYS * 86400) });
+  // right password: now the second step
+  const exp = now + PENDING_MIN * 60_000;
+  const stage = twofa.enabled(user) ? 'v' : 'e';
+  const value = `${user}~${ver}~${stage}~${exp}~${pendingSign(scope, `${user}~${ver}~${stage}~${exp}`)}`;
+  codeFails.delete(`${scope}:${user}`);
+  const extra = { 'Set-Cookie': pendingCookie(B, value, PENDING_MIN * 60) };
+  if (stage === 'v') return html(200, tfaPage({ mode: 'code' }), extra);
+  return html(200, tfaPage({ mode: 'enroll', ...enrollView(user, true) }), extra);
+}
+
+// New secret for the authenticator app (or the same unfinished one, when the first code was wrong).
+const enrollCache = new Map(); // user -> { uri, text, at }
+function enrollView(user, fresh) {
+  let e = enrollCache.get(user);
+  if (fresh || !e || Date.now() - e.at > PENDING_MIN * 60_000) {
+    e = { ...twofa.begin(user), at: Date.now() };
+    enrollCache.set(user, e);
+  }
+  return { qr: qrSvg(e.uri), secret: e.text, user };
 }
 
 // Mystery Pack console: /<MP_PATH>/... (nothing here mentions the metrics panel).
@@ -378,13 +517,14 @@ async function handleAdmin(req, res, url, path) {
     const form = new URLSearchParams(body === null ? '' : body);
     const action = form.get('action');
     const name = String(form.get('name') || '').trim().toLowerCase();
-    const view = (o) => html(200, renderUsers({ base: B, me, owner: OWNER, users: users.list(), ...o }));
+    const view = (o) => html(200, renderUsers({ base: B, me, owner: OWNER, users: users.list(), tfa: (n) => twofa.status(n), ...o }));
     if (!NAME_RE.test(name)) return view({ error: 'Nombre no válido: de 3 a 24 caracteres, minúsculas, números, punto, guion o guion bajo.' });
     try {
       if (action === 'create') {
         if (name === OWNER) return view({ error: `"${name}" es el usuario del dueño. Elige otro nombre.` });
         if (users.get(name)) return view({ error: `Ya existe "${name}". Usa "Nueva contraseña" si la necesita.` });
         if (users.list().length >= MAX_USERS) return view({ error: `Máximo ${MAX_USERS} usuarios.` });
+        twofa.reset(name);
         const password = await users.setPassword(name, { isNew: true });
         return view({ notice: `Usuario "${name}" creado.`, reveal: { name, password } });
       }
@@ -394,7 +534,14 @@ async function handleAdmin(req, res, url, path) {
         return view({ notice: `Nueva contraseña para "${name}". Su sesión anterior se cerró.`, reveal: { name, password } });
       }
       if (action === 'remove') {
+        twofa.reset(name);
         return view(users.remove(name) ? { notice: `"${name}" ya no tiene acceso.` } : { error: `No existe "${name}".` });
+      }
+      if (action === 'reset2fa') {
+        if (!users.get(name)) return view({ error: `No existe "${name}".` });
+        twofa.reset(name);
+        users.bump(name);
+        return view({ notice: `Verificación en dos pasos de "${name}" reiniciada: la vuelve a activar en su próximo ingreso. Su sesión se cerró.` });
       }
     } catch (e) {
       console.error(e);
@@ -419,7 +566,7 @@ async function handleAdmin(req, res, url, path) {
   if (sub === '/compartir.js') return send(res, 200, SHARE_JS, { ...h, 'Content-Type': 'text/javascript; charset=utf-8' });
   if (sub === '/usuarios') {
     if (!me.owner) return send(res, 404, 'Not Found', h);
-    return html(200, renderUsers({ base: B, me, owner: OWNER, users: users.list(), error: users.error || '' }));
+    return html(200, renderUsers({ base: B, me, owner: OWNER, users: users.list(), tfa: (n) => twofa.status(n), error: users.error || '' }));
   }
   if (sub !== '/') return send(res, 404, 'Not Found', h);
 
@@ -441,7 +588,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 400, 'Bad Request', PUBLIC_HEADERS);
     }
     if (path.includes('\0') || path.split('/').includes('..')) return send(res, 400, 'Bad Request', PUBLIC_HEADERS);
-    if (path === '/healthz') return send(res, 200, 'ok', { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (path === '/healthz') return send(res, 200, 'ok', { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' });
     if (path === '/api/e') return await handleEvent(req, res);
     // Mystery Pack claim page: exists only while the campaign is switched on (or closed, to say so).
     if (MP && (path === '/canje' || path.startsWith('/canje/') || path.startsWith('/api/canje/'))) {

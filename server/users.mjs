@@ -76,6 +76,15 @@ export class Users {
     return password;
   }
 
+  /** Ends every open session of this user (e.g. after resetting their two-step sign-in). */
+  bump(name) {
+    const u = this.get(name);
+    if (!u) return false;
+    u.ver += 1;
+    this.save();
+    return true;
+  }
+
   remove(name) {
     if (!this.get(name)) return false;
     delete this.data.users[name];
