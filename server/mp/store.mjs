@@ -214,7 +214,7 @@ export class MysteryPack {
       effect: 'holo',
       edition: s.edition.name,
       expires: s.edition.expires,
-      art: front && (front.preview || front.file) ? { file: front.preview || front.file, fields: front.fields.filter((f) => f.key !== 'qr' && f.key !== 'code') } : null,
+      art: front && (front.preview || front.file) ? { file: front.preview || front.file, fit: front.fit || null, fields: front.fields.filter((f) => f.key !== 'qr' && f.key !== 'code') } : null,
       prize: this.testPrize(),
       card: s.card,
       test: true
@@ -333,6 +333,17 @@ export class MysteryPack {
     };
   }
 
+  /** Art placement: scale 1 = fills carta + sangrado; x/y in mm; bg = color where the art does not reach. */
+  cleanFit(f) {
+    if (!f || typeof f !== 'object') return null;
+    const scale = Math.round(clamp(num(f.scale) || 1, 0.3, 2) * 10000) / 10000;
+    const x = Math.round(clamp(num(f.x), -40, 40) * 100) / 100;
+    const y = Math.round(clamp(num(f.y), -40, 40) * 100) / 100;
+    const bg = /^#[0-9a-f]{6}$/i.test(String(f.bg || '')) ? String(f.bg).toLowerCase() : '#ffffff';
+    if (scale === 1 && !x && !y && bg === '#ffffff') return null;
+    return { scale, x, y, bg };
+  }
+
   saveDesign(input, by) {
     const d = input.id && this.data.designs[input.id] ? this.data.designs[input.id] : { id: id('d'), created: now() };
     d.name = str(input.name, 60) || 'Diseño sin nombre';
@@ -344,6 +355,7 @@ export class MysteryPack {
         file,
         preview: s.preview && existsSync(join(this.files, s.preview)) ? s.preview : null,
         px: file ? { w: clamp(num(s.px?.w), 0, 30000), h: clamp(num(s.px?.h), 0, 30000) } : null,
+        fit: file ? this.cleanFit(s.fit) : null,
         fields: Array.isArray(s.fields) ? s.fields.slice(0, 30).map((f) => this.cleanField(f)) : []
       };
     }
@@ -581,7 +593,7 @@ export class MysteryPack {
       effect: v.effect,
       edition: this.data.settings.edition.name,
       expires: this.data.settings.edition.expires,
-      art: front && (front.preview || front.file) ? { file: front.preview || front.file, fields: front.fields.filter((f) => f.key !== 'qr' && f.key !== 'code') } : null,
+      art: front && (front.preview || front.file) ? { file: front.preview || front.file, fit: front.fit || null, fields: front.fields.filter((f) => f.key !== 'qr' && f.key !== 'code') } : null,
       prize: this.prizeFor(card),
       card: this.data.settings.card
     };

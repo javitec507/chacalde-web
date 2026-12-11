@@ -18,6 +18,29 @@
   const setup = () => S.settings.card;
   const bleedW = () => setup().trimW + 2 * setup().bleed;
   const bleedH = () => setup().trimH + 2 * setup().bleed;
+  /** Art box in mm (from the bleed box's top-left) with the side's fit; null without pixel size. */
+  const artBoxOf = (side) => (side.file && side.px && side.px.w ? P.artBox(setup(), side, side.px.w, side.px.h) : null);
+  /** Effective dpi of the art as placed. */
+  function artDpi(side) {
+    const a = artBoxOf(side);
+    return a ? Math.min(side.px.w / (a.w / 25.4), side.px.h / (a.h / 25.4)) : 0;
+  }
+  /** Share of the art (0..1) that falls outside carta + sangrado and gets cut. */
+  function artCrop(side) {
+    const a = artBoxOf(side);
+    if (!a) return 0;
+    const vw = Math.max(0, Math.min(a.x + a.w, bleedW()) - Math.max(a.x, 0));
+    const vh = Math.max(0, Math.min(a.y + a.h, bleedH()) - Math.max(a.y, 0));
+    return 1 - (vw * vh) / (a.w * a.h);
+  }
+  /** True when the art leaves part of the card (inside the cut) showing the background color. */
+  function artGap(side) {
+    const a = artBoxOf(side);
+    if (!a) return false;
+    const st = setup();
+    const e = 0.05;
+    return a.x > st.bleed + e || a.y > st.bleed + e || a.x + a.w < st.bleed + st.trimW - e || a.y + a.h < st.bleed + st.trimH - e;
+  }
   const variants = () => Object.values(S.variants).sort((a, b) => (a.created < b.created ? -1 : 1));
   const designs = () => Object.values(S.designs).sort((a, b) => (a.created < b.created ? -1 : 1));
   // Each card's numbers together, in the order of the variant's list (Chacalde 01–10, then Chacalde Móvil 01–10…).
@@ -104,13 +127,11 @@
   function sideIssues(side, label, out) {
     const st = setup();
     if (side.file && side.px && side.px.w) {
-      const dpi = Math.min(side.px.w / (bleedW() / 25.4), side.px.h / (bleedH() / 25.4));
-      const ar = side.px.w / side.px.h;
-      const want = bleedW() / bleedH();
-      const diff = Math.abs(ar - want) / want;
+      const dpi = artDpi(side);
+      const diff = artCrop(side);
       if (dpi < 200) out.push(['bad', `${label}: resolución baja (${Math.round(dpi)} dpi; mínimo 300). Súbela más grande.`]);
       else if (dpi < 300) out.push(['warn', `${label}: ${Math.round(dpi)} dpi (ideal 300 o más).`]);
-      if (diff > 0.02) out.push(['warn', `${label}: la proporción no coincide con la carta + sangrado; se recorta un ${Math.round(diff * 100)}%.`]);
+      if (diff > 0.02) out.push(['warn', `${label}: un ${Math.round(diff * 100)}% del arte queda fuera del sangrado y se recorta. Ajusta la escala en Diseños si hace falta.`]);
     }
     for (const f of side.fields) {
       const L = P.LABELS[f.key];
@@ -488,11 +509,20 @@ ${ui.paste ? `<div class="f" style="margin:6px 0 14px"><label>Un nombre por lín
           .join('')}</select></div>`
       : '';
     let info = '<p class="note">Sin arte todavía.</p>';
+    let fitBox = '';
     if (side.file && side.px) {
-      const dpi = Math.min(side.px.w / (bleedW() / 25.4), side.px.h / (bleedH() / 25.4));
-      const want = bleedW() / bleedH();
-      const diff = Math.abs(side.px.w / side.px.h - want) / want;
-      info = `<p class="note">${side.px.w} × ${side.px.h} px · <span class="pill ${dpi >= 300 ? 'ok' : dpi >= 200 ? 'warn' : 'bad'}">${Math.round(dpi)} dpi</span> ${diff > 0.02 ? `<span class="pill warn">se recorta ${Math.round(diff * 100)}%</span>` : '<span class="pill ok">proporción OK</span>'}</p>`;
+      const dpi = artDpi(side);
+      const diff = artCrop(side);
+      info = `<p class="note">${side.px.w} × ${side.px.h} px · <span class="pill ${dpi >= 300 ? 'ok' : dpi >= 200 ? 'warn' : 'bad'}">${Math.round(dpi)} dpi</span> ${diff > 0.02 ? `<span class="pill warn">se recorta ${Math.round(diff * 100)}%</span>` : '<span class="pill ok">no se recorta</span>'}${artGap(side) ? ' <span class="pill">con borde de fondo</span>' : ''}</p>`;
+      const fit = { scale: 1, x: 0, y: 0, bg: '#ffffff', ...(side.fit || {}) };
+      fitBox = `<div class="fitbox"><p class="lbl" style="margin-top:0">Posición del arte</p><div class="fitgrid">
+<div class="f"><label>Escala (%)</label><input id="fit-s" type="number" step="0.1" min="30" max="200" value="${+(fit.scale * 100).toFixed(2)}"></div>
+<div class="f"><label>Fondo</label><input id="fit-bg" type="color" value="${esc(fit.bg)}"></div>
+<div class="f"><label>Mover X (mm)</label><input id="fit-x" type="number" step="0.1" min="-40" max="40" value="${fit.x}"></div>
+<div class="f"><label>Mover Y (mm)</label><input id="fit-y" type="number" step="0.1" min="-40" max="40" value="${fit.y}"></div></div>
+<div class="row" style="margin-top:10px;gap:6px"><button class="btn sm" data-act="fit" data-p="center">Centrar</button><button class="btn sm" data-act="fit" data-p="cover">Llenar sangrado (100%)</button><button class="btn sm" data-act="fit" data-p="trim">Encajar en el corte</button><button class="btn sm" data-act="fit" data-p="safe">Encajar en zona segura</button></div>
+<label class="note" style="display:flex;gap:8px;align-items:center;margin:10px 0 0"><input type="checkbox" id="fit-follow"${ui.fitFollow ? ' checked' : ''}> Mover y escalar los campos junto con el arte</label>
+<p class="note" style="margin:6px 0 0">100% = el arte llena carta + sangrado. Si el arte trae su propio marco, bájale la escala hasta que el marco quede dentro de la línea roja; lo que el arte no cubra se imprime con el color de fondo.</p></div>`;
     }
     const need = `Ideal: ${Math.ceil((bleedW() / 25.4) * 300)} × ${Math.ceil((bleedH() / 25.4) * 300)} px o más (carta + sangrado a 300 dpi).`;
     return `${head}<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-end"><div class="f w3"><label>Nombre del diseño</label><input id="d-name" value="${esc(d.name)}" maxlength="60"></div>
@@ -502,7 +532,7 @@ ${ui.paste ? `<div class="f" style="margin:6px 0 14px"><label>Un nombre por lín
 ${info}<p class="note" style="margin-top:-8px">${need}</p>
 <div class="stagewrap"><div class="stage" id="stage"></div></div>
 <div class="legend"><span><i></i>Corte</span><span><i class="s"></i>Zona segura</span><span>Lo que queda fuera del corte es sangrado.</span><span>Flechas del teclado: mover 0.5 mm (Shift: 2 mm).</span></div></div>
-<div><div class="row">${sample}</div><p class="lbl" style="margin-top:16px">Agregar campo</p><div class="palette">${Object.entries(P.LABELS).map(([k, l]) => `<button class="btn sm" data-act="add-f" data-k="${k}">+ ${l}</button>`).join('')}</div>
+<div>${fitBox}<div class="row">${sample}</div><p class="lbl" style="margin-top:16px">Agregar campo</p><div class="palette">${Object.entries(P.LABELS).map(([k, l]) => `<button class="btn sm" data-act="add-f" data-k="${k}">+ ${l}</button>`).join('')}</div>
 <div class="flist">${side.fields.map((f) => `<button class="btn sm${f.id === ui.field ? ' on' : ''}" data-act="pick-f" data-id="${f.id}">${esc(P.LABELS[f.key])}${f.key === 'text' && f.text ? ` · ${esc(f.text.slice(0, 18))}` : ''}</button>`).join('') || '<p class="note">Sin campos en este lado.</p>'}</div>
 <div id="props"></div></div></section>`;
   }
@@ -531,6 +561,32 @@ ${info}<p class="note" style="margin-top:-8px">${need}</p>
     ui.dirty = true;
   }
 
+  /** New art placement for the current side; with "follow", the fields keep their spot on the art. */
+  function setFit(next) {
+    const s = ui.d.sides[ui.side];
+    const before = artBoxOf(s);
+    s.fit = {
+      scale: Math.min(2, Math.max(0.3, Number(next.scale) || 1)),
+      x: Math.min(40, Math.max(-40, Number(next.x) || 0)),
+      y: Math.min(40, Math.max(-40, Number(next.y) || 0)),
+      bg: /^#[0-9a-f]{6}$/i.test(next.bg || '') ? next.bg : '#ffffff'
+    };
+    const after = artBoxOf(s);
+    if (ui.fitFollow && before && after) {
+      const r = after.w / before.w;
+      const b = setup().bleed;
+      const q = (v) => Math.round(v * 100) / 100;
+      for (const f of s.fields) {
+        f.x = q(after.x + (f.x + b - before.x) * r - b);
+        f.y = q(after.y + (f.y + b - before.y) * r - b);
+        f.w = q(f.w * r);
+        f.h = q(f.h * r);
+        if (f.key !== 'qr') f.size = q(f.size * r);
+      }
+    }
+    ui.dirty = true;
+  }
+
   function mountEditor() {
     const stage = $('#stage');
     if (!stage || !ui.d) return;
@@ -543,11 +599,21 @@ ${info}<p class="note" style="margin-top:-8px">${need}</p>
     stage.style.width = `${W}px`;
     stage.style.height = `${H}px`;
     const art = side.preview || side.file;
-    stage.innerHTML = `${art ? `<img class="art" src="${B}/file/${art}" alt="">` : '<div class="empty">Sube el arte de este lado.<br>Debe cubrir la carta + sangrado.</div>'}
+    stage.innerHTML = `${art ? `<div class="artclip"><img class="art" src="${B}/file/${art}" alt=""></div>` : '<div class="empty">Sube el arte de este lado.<br>Debe cubrir la carta + sangrado.</div>'}
 <div class="trim" style="left:${st.bleed * k}px;top:${st.bleed * k}px;width:${st.trimW * k}px;height:${st.trimH * k}px"></div>
 <div class="safe" style="left:${(st.bleed + st.safe) * k}px;top:${(st.bleed + st.safe) * k}px;width:${(st.trimW - 2 * st.safe) * k}px;height:${(st.trimH - 2 * st.safe) * k}px"></div>
 <svg class="ink" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"></svg>
 ${side.fields.map((f) => `<div class="fbox${f.id === ui.field ? ' sel' : ''}" data-f="${f.id}"><span class="tag">${esc(P.LABELS[f.key])}</span><span class="rz"></span></div>`).join('')}`;
+    function paintArt() {
+      const clipBox = $('.artclip', stage);
+      const img = $('img.art', stage);
+      if (!clipBox || !img) return;
+      const a = artBoxOf(side);
+      clipBox.style.background = P.artBg(side);
+      if (a) Object.assign(img.style, { inset: 'auto', objectFit: 'fill', left: `${a.x * k}px`, top: `${a.y * k}px`, width: `${a.w * k}px`, height: `${a.h * k}px` });
+    }
+    paintArt();
+    ui.paintArt = paintArt;
     const ctx = sampleCtx();
     const svg = $('svg.ink', stage);
     const ns = 'http://www.w3.org/2000/svg';
@@ -970,7 +1036,7 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
   /** Picture resolution: the art's own (no upscaling), between 300 and 600 dpi. */
   function dpiFor(side) {
     if (!side.px || !side.px.w) return 450;
-    const own = Math.min(side.px.w / (bleedW() / 25.4), side.px.h / (bleedH() / 25.4));
+    const own = artDpi(side);
     return Math.round(Math.min(600, Math.max(300, own)));
   }
   async function imagesZip(list) {
@@ -1208,7 +1274,22 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
         s.file = null;
         s.preview = null;
         s.px = null;
+        s.fit = null;
         ui.dirty = true;
+        return render();
+      }
+      case 'fit': {
+        const s = ui.d.sides[ui.side];
+        if (!s.px || !s.px.w) return;
+        const st = setup();
+        const f = { scale: 1, x: 0, y: 0, bg: '#ffffff', ...(s.fit || {}) };
+        const cover = Math.max(bleedW() / s.px.w, bleedH() / s.px.h);
+        const inside = (w, h) => Math.min(w / s.px.w, h / s.px.h) / cover;
+        const next = { ...f, x: 0, y: 0 };
+        if (t.dataset.p === 'cover') next.scale = 1;
+        if (t.dataset.p === 'trim') next.scale = inside(st.trimW, st.trimH);
+        if (t.dataset.p === 'safe') next.scale = inside(st.trimW - 2 * st.safe, st.trimH - 2 * st.safe);
+        setFit(next);
         return render();
       }
       case 'add-f':
@@ -1363,6 +1444,13 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
   root.addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'img-bleed') ui.imgBleed = el.checked;
+    if (el.id === 'fit-follow') ui.fitFollow = el.checked;
+    if (['fit-s', 'fit-x', 'fit-y', 'fit-bg'].includes(el.id) && ui.d) {
+      const v = (i) => $(`#${i}`).value;
+      if (v('fit-s') === '' || Number.isNaN(Number(v('fit-s')))) return;
+      setFit({ scale: Number(v('fit-s')) / 100, x: Number(v('fit-x')) || 0, y: Number(v('fit-y')) || 0, bg: v('fit-bg') });
+      return render();
+    }
     if (el.id === 'dx' || el.id === 'dy') {
       const b = duplexBoxes();
       const d = S.settings.duplex || { x: 0, y: 0 };

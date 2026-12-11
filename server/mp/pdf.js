@@ -46,6 +46,17 @@
   }
 
   const hexRgb = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+  /** Where the art sits, in mm from the top-left of the bleed box. side.fit.scale 1 = fills carta + sangrado (cover); fit.x / fit.y move it in mm; fit.bg fills what the art leaves uncovered. */
+  function artBox(setup, side, iw, ih) {
+    const bw = setup.trimW + 2 * setup.bleed;
+    const bh = setup.trimH + 2 * setup.bleed;
+    const f = side.fit || {};
+    const s = Math.max(bw / iw, bh / ih) * (Number(f.scale) > 0 ? Number(f.scale) : 1);
+    const w = iw * s;
+    const h = ih * s;
+    return { x: (bw - w) / 2 + (Number(f.x) || 0), y: (bh - h) / 2 + (Number(f.y) || 0), w, h };
+  }
+  const artBg = (side) => (side.fit && /^#[0-9a-f]{6}$/i.test(side.fit.bg || '') ? side.fit.bg : '#ffffff');
   const isLight = (h) => {
     const [r, g, b] = hexRgb(h);
     return 0.299 * r + 0.587 * g + 0.114 * b > 0.6;
@@ -112,11 +123,10 @@
     if (shift) page.pushOperators(pushGraphicsState(), concatTransformationMatrix(1, 0, 0, 1, X(sx), -X(sy)));
     if (side.file) {
       const img = await image(ctx, base, side.file);
-      const s = Math.max((bw * MM) / img.width, (bh * MM) / img.height);
-      const w = img.width * s;
-      const h = img.height * s;
+      const a = artBox(setup, side, img.width, img.height);
       page.pushOperators(pushGraphicsState(), rectangle(X(slug), X(slug), X(bw), X(bh)), clip(), endPath());
-      page.drawImage(img, { x: X(slug) + (X(bw) - w) / 2, y: X(slug) + (X(bh) - h) / 2, width: w, height: h });
+      page.drawRectangle({ x: X(slug), y: X(slug), width: X(bw), height: X(bh), color: rgb(...hexRgb(artBg(side))) });
+      page.drawImage(img, { x: X(slug + a.x), y: Y(slug + a.y + a.h), width: X(a.w), height: X(a.h) });
       page.pushOperators(popGraphicsState());
     }
     const ox = slug + setup.bleed;
@@ -196,15 +206,13 @@
     cv.width = Math.round((setup.trimW + 2 * pad) * k);
     cv.height = Math.round((setup.trimH + 2 * pad) * k);
     const g = cv.getContext('2d');
-    g.fillStyle = '#ffffff';
+    g.fillStyle = side.file ? artBg(side) : '#ffffff';
     g.fillRect(0, 0, cv.width, cv.height);
     if (side.file) {
       const img = await bitmap(base, side.file);
-      const bw = (setup.trimW + 2 * setup.bleed) * k;
-      const bh = (setup.trimH + 2 * setup.bleed) * k;
-      const s = Math.max(bw / img.width, bh / img.height);
+      const a = artBox(setup, side, img.width, img.height);
       g.imageSmoothingQuality = 'high';
-      g.drawImage(img, (pad - setup.bleed) * k + (bw - img.width * s) / 2, (pad - setup.bleed) * k + (bh - img.height * s) / 2, img.width * s, img.height * s);
+      g.drawImage(img, (pad - setup.bleed + a.x) * k, (pad - setup.bleed + a.y) * k, a.w * k, a.h * k);
     }
     for (const f of side.fields) {
       const text = fieldText(f, card);
@@ -263,10 +271,9 @@
     page.pushOperators(pushGraphicsState(), rectangle(X(ox), Y(oy + bh), X(bw), X(bh)), clip(), endPath());
     if (side.file) {
       const img = await image(ctx, base, side.file);
-      const s = Math.max((bw * MM) / img.width, (bh * MM) / img.height);
-      const w = img.width * s;
-      const h = img.height * s;
-      page.drawImage(img, { x: X(ox) + (X(bw) - w) / 2, y: Y(oy + bh) + (X(bh) - h) / 2, width: w, height: h });
+      const a = artBox(setup, side, img.width, img.height);
+      page.drawRectangle({ x: X(ox), y: Y(oy + bh), width: X(bw), height: X(bh), color: rgb(...hexRgb(artBg(side))) });
+      page.drawImage(img, { x: X(ox + a.x), y: Y(oy + a.y + a.h), width: X(a.w), height: X(a.h) });
     } else page.drawRectangle({ x: X(ox), y: Y(oy + bh), width: X(bw), height: X(bh), color: rgb(1, 1, 1) });
     const tx = ox + setup.bleed;
     const ty = oy + setup.bleed;
@@ -613,5 +620,5 @@
     return ctx.doc.save();
   }
 
-  window.MPPDF = { MM, PT_MM, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, buildSheets, buildRegTest, renderSide, pad };
+  window.MPPDF = { MM, PT_MM, artBox, artBg, CAP, LABELS, CSS_FONTS, fieldText, fitSize, qrMatrix, measureCss, isLight, buildPrint, buildSpec, buildSlip, buildSheets, buildRegTest, renderSide, pad };
 })();
