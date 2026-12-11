@@ -66,6 +66,7 @@ export function Footer() {
           <a className="navlink" href="/certificado#aviso">Letra pequeña</a>
         </nav>
         <p className="site-footer__fine">Contenido de humor. Esta nota no es válida para ningún trámite.</p>
+        <p className="site-footer__fine">© {new Date().getFullYear()} Chacalde · chacalde.com. Todos los derechos reservados. Prohibida su copia o reproducción en otros sitios.</p>
       </div>
     </footer>
   );
