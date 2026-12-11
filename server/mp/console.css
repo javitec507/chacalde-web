@@ -97,6 +97,12 @@ td.n{font-family:Doto,monospace;font-weight:900;font-size:17px;white-space:nowra
 @media (max-width:1000px){.grid2,.ed{grid-template-columns:1fr}}
 @media (max-width:640px){main,.tabs,.top .in{padding-left:14px;padding-right:14px}.brand span{display:none}}
 .prizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:14px;margin-top:12px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px;margin-top:12px}
+.pgroup{border:1px solid var(--line-2);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;background:#0c0c0c}
+.pname{font-size:15px}
+.pvars{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:10px}
+.pv{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;line-height:1.2}
+.pv i{flex:none;width:9px;height:12px;border-radius:2px;border:1px solid rgba(255,255,255,.25)}
 .prize{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 .prize b{font-size:13px}
 .prize small{color:var(--muted);font-size:12px}

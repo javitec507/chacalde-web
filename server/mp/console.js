@@ -333,50 +333,114 @@ ${CFG.owner ? `<div class="row" style="margin-top:14px;align-items:center;gap:16
       cardsHtml = `<section class="card"><div class="row" style="justify-content:space-between;align-items:center"><div><h2 class="display">${esc(sel.name)} <span class="pill">${esc(sel.abbr)}</span></h2><p class="note">${cs.length} cartas · ${esc(EFFECTS[sel.effect] || '')} · ${esc(sel.finish || 'sin acabado definido')} · ${esc(sel.protector || 'sin protector definido')}</p></div>
 <div class="row"><button class="btn" data-act="edit-v">Editar variante</button><button class="btn" data-act="show-codes">${codes ? 'Ocultar códigos' : 'Mostrar códigos'}</button><button class="btn" data-act="paste">Pegar nombres</button><button class="btn primary" data-act="save-cards"${dirty ? '' : ' disabled'}>Guardar cambios${dirty ? ` (${dirty})` : ''}</button></div></div>
 ${ui.paste ? `<div class="f" style="margin:6px 0 14px"><label>Un nombre por línea, en orden desde el N° 1</label><textarea id="paste-box" placeholder="Nombre del premio 1&#10;Nombre del premio 2"></textarea><div class="row" style="margin-top:8px"><button class="btn primary" data-act="paste-apply">Poner nombres</button><button class="btn" data-act="paste">Cerrar</button></div></div>` : ''}
-<div class="tablewrap"><table><thead><tr><th>N°</th><th>Nombre del premio</th><th>Ubicación</th><th>Diseño</th><th>Código</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>${viewPrizes(sel)}`;
+<div class="tablewrap"><table><thead><tr><th>N°</th><th>Nombre del premio</th><th>Ubicación</th><th>Diseño</th><th>Código</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
     }
-    return `<div class="grid2"><div><section class="card"><div class="row" style="justify-content:space-between"><h2 class="display">Variantes</h2><button class="btn primary sm" data-act="new-v">+ Nueva</button></div><p class="note">Tú defines cuántas y de qué tipo.</p><div class="vlist">${items || '<p class="note">Todavía no hay variantes.</p>'}</div></section></div><div>${form}${cardsHtml}</div></div>`;
+    return `<div class="grid2"><div><section class="card"><div class="row" style="justify-content:space-between"><h2 class="display">Variantes</h2><button class="btn primary sm" data-act="new-v">+ Nueva</button></div><p class="note">Tú defines cuántas y de qué tipo.</p><div class="vlist">${items || '<p class="note">Todavía no hay variantes.</p>'}</div></section></div><div>${form}${cardsHtml}</div></div>${viewPrizes()}`;
   }
 
   // The real prize card each code wins: shown on the claim page when the prize is revealed.
-  function viewPrizes(v) {
-    if (!v.names || !v.names.length) return '';
-    const own = v.prizes || {};
-    const other = (nm) => {
-      for (const o of variants()) if (o.id !== v.id && o.prizes && o.prizes[nm]) return o;
-      return null;
-    };
-    const tiles = v.names
+  // One picture per card and variant: Chacalde in Black Refractor, Red Refractor and Superfractor…
+  // The claim page shows the picture of the variant that was won (else the same card from another variant).
+  function prizeNames() {
+    const seen = new Set();
+    const out = [];
+    for (const v of variants()) for (const nm of v.names || []) if (!seen.has(nm)) seen.add(nm) && out.push(nm);
+    return out;
+  }
+  function viewPrizes() {
+    const vs = variants().filter((v) => v.names && v.names.length);
+    const names = prizeNames();
+    if (!vs.length || !names.length) return '';
+    let have = 0;
+    let slots = 0;
+    const groups = names
       .map((nm) => {
-        const f = own[nm];
-        const o = !f && other(nm);
-        const img = f || (o && o.prizes[nm]);
-        return `<div class="prize"><label class="ptile${f ? ' on' : ''}">${img ? `<img src="${B}/file/${img}" alt=""${f ? '' : ' style="opacity:.45"'}>` : '<span>+ Subir imagen</span>'}${ui.prizeBusy === nm ? '<em>Subiendo…</em>' : ''}<input type="file" accept="image/png,image/jpeg,image/webp" data-prize="${esc(nm)}" hidden></label><b>${esc(nm)}</b><small>${f ? 'De esta variante' : o ? `Usa la de ${esc(o.name)}` : 'Sin imagen'}</small>${f ? `<button class="btn sm danger" data-act="prize-del" data-k="${esc(nm)}">Quitar</button>` : ''}</div>`;
+        const mine = vs.filter((v) => v.names.includes(nm));
+        const tiles = mine
+          .map((v) => {
+            slots += 1;
+            const f = (v.prizes || {})[nm];
+            if (f) have += 1;
+            const o = !f && mine.find((x) => x.prizes && x.prizes[nm]);
+            const img = f || (o && o.prizes[nm]);
+            const busy = ui.prizeBusy === `${v.id}|${nm}`;
+            return `<div class="prize"><label class="ptile${f ? ' on' : ''}" title="${esc(nm)} · ${esc(v.name)}">${img ? `<img src="${B}/file/${img}" alt=""${f ? '' : ' style="opacity:.35"'}>` : '<span>+ Subir</span>'}${busy ? '<em>Subiendo…</em>' : ''}<input type="file" accept="image/png,image/jpeg,image/webp" data-prize="${esc(nm)}" data-v="${v.id}" hidden></label><span class="pv"><i style="background:${esc(v.color)}"></i>${esc(v.name)}</span><small>${f ? 'Cargada' : o ? `Usa la de ${esc(o.abbr)}` : 'Sin imagen'}</small>${f ? `<button class="btn sm danger" data-act="prize-del" data-k="${esc(nm)}" data-v="${v.id}">Quitar</button>` : ''}</div>`;
+          })
+          .join('');
+        return `<div class="pgroup"><b class="pname">${esc(nm)}</b><div class="pvars" style="--n:${mine.length}">${tiles}</div></div>`;
       })
       .join('');
-    return `<section class="card"><h2 class="display">Imágenes del premio</h2><p class="note" style="max-width:72ch">La carta real que se entrega. Es lo que ve la persona al revelar su premio (con el brillo de la variante y el festejo). Si una carta no tiene imagen en esta variante, se usa la de otra variante.</p><div class="prizes">${tiles}</div></section>`;
+    return `<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2 class="display">Imágenes del premio</h2><p class="note" style="max-width:80ch">La carta real que se entrega, <b>una por variante</b>: es lo que ve la persona al revelar su premio (con el brillo de la variante y el festejo). Si falta la de una variante, se muestra la misma carta de otra variante (atenuada aquí).</p></div><div style="text-align:right"><span class="pill${have === slots ? ' ok' : ''}">${have} de ${slots} cargadas</span></div></div>
+<div class="row" style="margin:10px 0 4px;align-items:center"><label class="btn">${ui.prizeBusy === 'bulk' ? 'Subiendo…' : 'Subir varias a la vez'}<input type="file" accept="image/png,image/jpeg,image/webp" multiple data-prize-bulk hidden></label><span class="note" style="margin:0">Nombra cada archivo con la carta y la variante, por ejemplo <b>chacalde-BR.png</b>, <b>chacalde movil red refractor.jpg</b>, <b>tina_SF.png</b>.</span></div>
+<div class="pgrid">${groups}</div></section>`;
+  }
+
+  // Picture → server file (max 1600 px) → this card's prize in that variant.
+  async function sendPrize(v, name, file) {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    const blob = k < 1 || file.type === 'image/webp' ? await c.convertToBlob({ type, quality: 0.9 }) : file;
+    const r = await fetch(`${B}/api/file`, { method: 'POST', headers: { 'Content-Type': blob.type || type }, body: blob, credentials: 'same-origin' });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'No se pudo subir');
+    await api('prize', { variantId: v.id, name, file: j.file });
   }
 
   async function uploadPrize(v, name, file) {
-    ui.prizeBusy = name;
+    ui.prizeBusy = `${v.id}|${name}`;
     render();
     try {
-      const bmp = await createImageBitmap(file);
-      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-      const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-      const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-      const blob = k < 1 || file.type === 'image/webp' ? await c.convertToBlob({ type, quality: 0.9 }) : file;
-      const r = await fetch(`${B}/api/file`, { method: 'POST', headers: { 'Content-Type': blob.type || type }, body: blob, credentials: 'same-origin' });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || 'No se pudo subir');
-      await api('prize', { variantId: v.id, name, file: j.file });
-      toast(`Imagen de ${name} cargada.`);
+      await sendPrize(v, name, file);
+      toast(`Imagen de ${name} · ${v.name} cargada.`);
     } catch (e) {
       toast(e.message, true);
     }
     ui.prizeBusy = '';
     render();
+  }
+
+  // Several files at once: the file name says which card and which variant.
+  function matchPrize(fileName) {
+    const norm = (x) => String(x).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const base = norm(fileName.replace(/\.[a-z0-9]+$/i, ''));
+    const tokens = base.split(/[^a-z0-9]+/).filter(Boolean);
+    const compact = tokens.join('');
+    const vs = variants().filter((v) => v.names && v.names.length);
+    const first = (v) => norm(v.name).split(/[^a-z0-9]+/).filter(Boolean)[0] || '';
+    const v = vs.find((x) => tokens.includes(norm(x.abbr)) || compact.includes(norm(x.name).replace(/[^a-z0-9]/g, '')) || (first(x) && vs.filter((y) => first(y) === first(x)).length === 1 && tokens.includes(first(x))));
+    if (!v) return null;
+    const name = v.names
+      .map((nm) => [nm, norm(nm).replace(/[^a-z0-9]/g, '')])
+      .filter(([, c]) => c && compact.includes(c))
+      .sort((a, b) => b[1].length - a[1].length)[0];
+    return name ? { v, name: name[0] } : null;
+  }
+
+  async function uploadPrizes(files) {
+    ui.prizeBusy = 'bulk';
+    render();
+    const ok = [];
+    const miss = [];
+    for (const f of files) {
+      const m = matchPrize(f.name);
+      if (!m) {
+        miss.push(f.name);
+        continue;
+      }
+      try {
+        await sendPrize(m.v, m.name, f);
+        ok.push(`${m.name} ${m.v.abbr}`);
+      } catch (e) {
+        miss.push(`${f.name} (${e.message})`);
+      }
+    }
+    ui.prizeBusy = '';
+    render();
+    if (ok.length) toast(`Cargadas ${ok.length}: ${ok.join(', ')}.`);
+    if (miss.length) toast(`No reconocí la carta o la variante de: ${miss.join(', ')}. Súbelas en su casilla o renómbralas (ej. chacalde-BR.png).`, true);
   }
 
   // ---------- designs (editor) ----------
@@ -954,7 +1018,7 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
         return act(() => api('campaign', { state: s }), s === 'on' ? 'Campaña encendida.' : s === 'off' ? 'Campaña apagada.' : 'Campaña cerrada.');
       }
       case 'prize-del':
-        return act(() => api('prize', { variantId: ui.variantId, name: t.dataset.k, file: null }), 'Imagen quitada.');
+        return act(() => api('prize', { variantId: t.dataset.v || ui.variantId, name: t.dataset.k, file: null }), 'Imagen quitada.');
       case 'tg-token':
         return act(async () => {
           S = await api('telegram-token', { token: $('#tg-token').value });
@@ -1270,7 +1334,11 @@ ${rows ? `<div class="tablewrap" style="margin:10px 0"><table><thead><tr><th>Var
       return;
     }
     if (el.dataset && el.dataset.prize && el.files && el.files[0]) {
-      uploadPrize(S.variants[ui.variantId], el.dataset.prize, el.files[0]);
+      uploadPrize(S.variants[el.dataset.v || ui.variantId], el.dataset.prize, el.files[0]);
+      return;
+    }
+    if (el.dataset && 'prizeBulk' in el.dataset && el.files && el.files.length) {
+      uploadPrizes([...el.files]);
       return;
     }
     if (el.dataset.edit) el.dispatchEvent(new Event('input', { bubbles: true }));
