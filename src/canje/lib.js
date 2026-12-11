@@ -1,3 +1,4 @@
+import { markIfCopy } from '../guard.js';
 // Mystery Pack · canje: API calls, the card drawn like the printed one, and the share pictures.
 export const pad = (n, t) => String(n).padStart(String(t).length, '0');
 export const num = (c) => `${pad(c.n, c.total)}/${c.total}`;
@@ -231,6 +232,7 @@ export async function drawShare(cv, { kind, card: c, img, no }) {
 
 export async function shareOrDownload({ kind, card, img, no }, forceDownload) {
   const cv = await drawShare(document.createElement('canvas'), { kind, card, img, no });
+  markIfCopy(cv);
   const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.92));
   const name = `chacalde-canje-${no}-${kind === 'story' ? 'historia' : 'post'}.jpg`;
   const file = new File([blob], name, { type: 'image/jpeg' });
@@ -252,13 +254,13 @@ export async function shareOrDownload({ kind, card, img, no }, forceDownload) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-/** Photo from the phone camera → 1600 px JPEG. */
+/** Photo from the phone camera → 1280 px JPEG (enough to check the card; also drops GPS and camera data). */
 export async function shrinkPhoto(file) {
   const bmp = await createImageBitmap(file);
-  const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const s = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * s);
   c.height = Math.round(bmp.height * s);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
 }

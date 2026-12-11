@@ -285,15 +285,20 @@ export default function App({ cfg }) {
   // ---------- email code ----------
   const sendOtp = async (email, toAccount) => {
     patch({ busy: true, err: '' });
-    const r = await api('otp', { email });
+    const r = await api('otp', { email, purpose: toAccount ? 'account' : 'claim' });
     if (r.status !== 200) {
       sfx('error');
       patch({ busy: false, err: r.error || 'No pudimos enviar el código.' });
       return false;
     }
+    // the email service is down: the claim goes on without the code (the card's code is the proof); we confirm by WhatsApp
+    if (r.fallback) {
+      patch({ busy: false, mailFail: true });
+      return 'fallback';
+    }
     if (toAccount) patch((s) => ({ busy: false, acct: { ...s.acct, email, sent: true, otp: '', devCode: r.devCode || '' }, sentAt: Date.now() }));
     else patch({ busy: false, devCode: r.devCode || '', otp: '', sentAt: Date.now() });
-    return true;
+    return 'sent';
   };
   const verify = async (email, code, toAccount) => {
     patch({ busy: true, err: '' });
@@ -348,7 +353,9 @@ export default function App({ cfg }) {
     if (S.step === 'datos' && S.mail) {
       const email = f.email.trim().toLowerCase();
       if (S.user === email) return go(order[order.indexOf('verificar') + 1]);
-      if (await sendOtp(email, false)) go('verificar');
+      const sent = await sendOtp(email, false);
+      if (sent === 'sent') go('verificar');
+      else if (sent === 'fallback') go(order[order.indexOf('verificar') + 1]);
       return undefined;
     }
     if (S.step === 'confirmar') return claim();
@@ -541,7 +548,7 @@ export default function App({ cfg }) {
           </p>
           <OtpInput value={S.otp} onChange={(v) => patch({ otp: v, err: '' })} onFull={(v) => verify(email, v, false)} />
           {S.devCode ? <p className="note">Vista previa sin correo configurado · código: {S.devCode}</p> : null}
-          <Resend wait={wait} onResend={() => sendOtp(email, false)} />
+          <Resend wait={wait} onResend={async () => (await sendOtp(email, false)) === 'fallback' && go(order[order.indexOf('verificar') + 1])} />
         </form>
         {errLine}
       </Step>
@@ -604,7 +611,7 @@ export default function App({ cfg }) {
             </div>
             <div>
               <dt>Correo</dt>
-              <dd>{f.email}</dd>
+              <dd>{f.email}{S.mailFail ? ' · no pudimos enviarte el código ahora: te confirmamos por WhatsApp' : ''}</dd>
             </div>
             <div>
               <dt>Entrega</dt>

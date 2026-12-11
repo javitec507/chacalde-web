@@ -5,6 +5,7 @@ import Lobby from './Lobby.jsx';
 import { loadFonts } from './lib.js';
 import { setSpriteUrl } from './sound.js';
 import './canje.css';
+import { stopIfCopy } from '../guard.js';
 
 // Make copying the card art a chore: no right-click menu (except in the text fields), no dragging images
 // out, no long-press "save image" on phones (CSS), no Ctrl/Cmd+S. Not a lock, a deterrent.
@@ -19,7 +20,9 @@ document.addEventListener('keydown', (e) => {
 });
 
 const root = document.getElementById('app');
-const cfg = JSON.parse(root.dataset.cfg);
-loadFonts(cfg.assets);
-setSpriteUrl(cfg.sfx || `${cfg.assets}/sfx.mp3`);
-createRoot(root).render(cfg.lobby ? <Lobby cfg={cfg} /> : <App cfg={cfg} />);
+if (!stopIfCopy(root)) {
+  const cfg = JSON.parse(root.dataset.cfg);
+  loadFonts(cfg.assets);
+  setSpriteUrl(cfg.sfx || `${cfg.assets}/sfx.mp3`);
+  createRoot(root).render(cfg.lobby ? <Lobby cfg={cfg} /> : <App cfg={cfg} />);
+}
