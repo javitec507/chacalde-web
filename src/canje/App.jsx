@@ -789,7 +789,7 @@ export default function App({ cfg }) {
           ) : null}
         </AnimatePresence>
       </div>
-      {S.step === 'code' || S.step === 'closed' ? (
+      {(S.step === 'code' || S.step === 'closed') && cfg.cert !== false ? (
         <footer className="foot">
           <a href="/certificado">Certificado de No Incapacidad · Disque Consultorios Chacalde →</a>
         </footer>
