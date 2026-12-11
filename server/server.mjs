@@ -167,6 +167,25 @@ function serveStatic(req, res, path) {
   return serveFile(req, res, INDEX);
 }
 
+// Certificate hidden: its page, app and pictures are gone; old links (chacalde.com/certificado…) land on the home page.
+const CERT_ONLY = /^\/(index\.html|certificado-v3\.pdf|og-v\d\.jpg)$|^\/(scenes|assets)\/|^\/img\/(?!logo-|icon)/;
+function serveHidden(req, res, path) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD', ...PUBLIC_HEADERS });
+  if (path === '/sitemap.xml') {
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://chacalde.com/</loc></url>\n</urlset>\n';
+    return send(res, 200, req.method === 'HEAD' ? '' : xml, { ...PUBLIC_HEADERS, 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+  }
+  if (CERT_ONLY.test(path)) return send(res, 404, 'Not Found', PUBLIC_HEADERS);
+  if (files.has(path)) return serveStatic(req, res, path);
+  if (/^\/(img|fonts)(\/|$)/.test(path) || /\.[a-z0-9]{2,8}$/i.test(path)) return send(res, 404, 'Not Found', PUBLIC_HEADERS);
+  return send(res, 302, '', { ...PUBLIC_HEADERS, Location: '/', 'Cache-Control': 'no-store' });
+}
+// Certificate hidden and the campaign switched off: a quiet holding page.
+function soon(req, res) {
+  const html = '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#0a0a0a"><title>Chacalde</title><link rel="icon" type="image/png" href="/favicon.png"><style>html,body{margin:0;height:100%;background:#0a0a0a;color:#fff;font-family:system-ui,sans-serif}main{min-height:100%;display:grid;place-items:center;text-align:center;padding:24px}img{width:min(260px,60vw)}p{margin:18px 0 0;color:rgba(255,255,255,.6);letter-spacing:.2em;text-transform:uppercase;font-size:13px}</style></head><body><main><div><img src="/img/logo-white.png" alt="Chacalde"><p>Muy pronto</p></div></main></body></html>';
+  return send(res, 200, req.method === 'HEAD' ? '' : html, { ...PUBLIC_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+}
+
 // ---------- request helpers ----------
 function readBody(req, limit) {
   return new Promise((resolve) => {
@@ -598,7 +617,13 @@ const server = http.createServer(async (req, res) => {
     if (MP_BASE && (path === MP_BASE || path.startsWith(`${MP_BASE}/`))) return await handleMp(req, res, path.replace(/\/+$/, '') || '/');
     // While the Mystery Pack campaign is on (or closed), the home page is a lobby: claim a card or get a certificate.
     // The certificate lives at /certificado (any unknown path is the certificate app anyway).
-    if (MP && path === '/' && (await MP.publicHandle(req, res, '/canje', { lobby: true })) !== false) return;
+    // With the certificate hidden (console → Campaña → Página principal) the home page is the claim page itself.
+    const cert = !MP || MP.certificateOn();
+    if (MP && path === '/') {
+      if ((await MP.publicHandle(req, res, '/canje', cert ? { lobby: true } : { home: true })) !== false) return;
+      if (!cert) return soon(req, res);
+    }
+    if (!cert) return serveHidden(req, res, path);
     return serveStatic(req, res, path);
   } catch (e) {
     console.error(e);
