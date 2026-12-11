@@ -1,4 +1,4 @@
-import { PDFDocument, rgb } from 'pdf-lib';
+import { PDFDocument, rgb, degrees } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import JSZip from 'jszip';
 import SCENES from '../data/scenes.json';
@@ -6,6 +6,7 @@ import { homography, drawWarped } from './homography.js';
 import { NAME_BOX, nameFontSize, nameBaseline, slug } from './name.js';
 
 import { PHOTOS } from '../data/photos.js';
+import { markIfCopy, ours, WATERMARK } from '../guard.js';
 export { PHOTOS };
 
 const INK = '#161616';
@@ -46,6 +47,7 @@ function canvas(w, h) {
 }
 
 function toBlob(c, type = 'image/jpeg', q = 0.9) {
+  markIfCopy(c);
   return new Promise((resolve, reject) =>
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('No se pudo exportar la imagen'))), type, q)
   );
@@ -280,6 +282,7 @@ export async function makePdf(name) {
     font,
     color: rgb(0.086, 0.086, 0.086)
   });
+  if (!ours()) page.drawText(WATERMARK, { x: 40, y: 40, size: 22, font, color: rgb(0.8, 0, 0), rotate: degrees(20) });
   pdf.setTitle(`Certificado de No Incapacidad · ${name}`);
   pdf.setAuthor('Disque Consultorios Chacalde');
   pdf.setSubject('Contenido de humor. No es válido para ningún trámite.');
